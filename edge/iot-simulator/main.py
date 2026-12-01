@@ -7,14 +7,26 @@ based on time of day, day of week, and the NNE 4G/5G dataset.
 Usage:
   python main.py
   python main.py --config config/simulation.yaml
+
+Process model:
+  main.py
+   └── gateway process (one per gateway, own process group)
+        ├── N device threads
+        └── 4 producer processes
+
+Each gateway runs in its OWN process group (os.setsid). When the schedule
+changes or the pod shuts down, the whole group (gateway + producers) is
+killed in one call. Without this, stopping a gateway deadlocks: the gateway
+waits at exit for its non-daemon producers, nobody tells them to stop, and
+main.py waits forever for the gateway.
 """
 import argparse
 import logging
 import multiprocessing
+import os
 import signal
 import sys
 import time
-import uuid
 
 import yaml
 
@@ -40,8 +52,25 @@ def run_gateway(gateway_id: str, num_devices: int, config: dict):
     Target function for each gateway process.
     Each gateway runs in its own process for true parallelism.
     """
+    # Own process group, so main can kill the gateway and its producer
+    # processes together with a single killpg().
+    os.setsid()
+    # The SIGTERM handler installed by main() is inherited through fork;
+    # reset it so it cannot run inside the gateway.
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
     gw = Gateway(gateway_id, num_devices, config)
     gw.start()
+
+
+def stop_gateway(p: multiprocessing.Process):
+    """Kill a gateway and all of its producer processes, then reap it."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        # Process group not created yet (or already gone) — fall back
+        p.kill()
+    p.join(timeout=10)
 
 
 def main():
@@ -63,15 +92,13 @@ def main():
     log.info(f"Scaling mode: {config['scaling']['mode']}")
     log.info("=" * 60)
 
-    # Track running gateway processes
     active_processes = []
     current_scenario = None
 
     def shutdown(signum, frame):
         log.info("Shutdown signal received. Stopping all gateways...")
         for p in active_processes:
-            p.terminate()
-            p.join()
+            stop_gateway(p)
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, shutdown)
@@ -80,7 +107,6 @@ def main():
     cycle_duration = config["gateway"]["cycle_duration_seconds"]
 
     while True:
-        # Get the scale for current time
         num_gateways, devices_per_gw, scenario_name = get_current_scale(config)
 
         # Only restart gateways if scale changed
@@ -92,18 +118,19 @@ def main():
                 f"Total devices: {num_gateways * devices_per_gw:,}"
             )
 
-            # Stop existing gateways
+            # Stop existing gateways (and their producers)
             for p in active_processes:
-                p.terminate()
-                p.join()
+                stop_gateway(p)
             active_processes.clear()
 
-            # Start new gateways
+            # Start new gateways. NOT daemon: a daemonic process is not
+            # allowed to spawn the producer child processes.
             for i in range(num_gateways):
                 gateway_id = f"gw-{i+1:02d}"
                 p = multiprocessing.Process(
                     target=run_gateway,
                     args=(gateway_id, devices_per_gw, config),
+                    daemon=False,
                 )
                 p.start()
                 active_processes.append(p)
@@ -111,7 +138,6 @@ def main():
 
             current_scenario = scenario_name
 
-        # Wait one cycle before checking scale again
         time.sleep(cycle_duration)
 
 
