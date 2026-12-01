@@ -22,7 +22,7 @@ gateway:
   cycle_duration_seconds: 1800
 
 scaling:
-  mode: "dynamic"   # "dynamic" or "fixed"
+  mode: "fixed"   # "dynamic" or "fixed"
 
   fixed:
     gateways: 1

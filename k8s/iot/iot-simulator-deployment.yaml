@@ -31,5 +31,5 @@ spec:
               cpu: "800m"
               memory: "1Gi"
             limits:
-              cpu: "1000m"    # edge-node has 1 vCPU max
+              cpu: "3000m"
               memory: "1.5Gi"
