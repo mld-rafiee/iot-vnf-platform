@@ -481,6 +481,7 @@ def _dpi_worker_process(
     config:     dict,
     stop_event,
     udp_input_sock=None,   # shared UDP socket created by _dpi_run
+    heartbeat=None,        # shared array: each worker writes its last-alive time
 ):
     """
     Custom worker process for DPI — overrides base class worker
@@ -680,6 +681,8 @@ def _dpi_worker_process(
     log.info(f"DPI worker started (PID {os.getpid()})")
 
     while not stop_event.is_set():
+        if heartbeat is not None:
+            heartbeat[worker_id] = time.time()
         try:
             data, _ = udp_input.recvfrom(65535)
             process_one(data)
@@ -700,7 +703,8 @@ _original_run = DPIVNF.run.__func__ if hasattr(DPIVNF.run, '__func__') else None
 @classmethod
 def _dpi_run(cls, vnf_name: str, config: dict):
     import logging, threading, signal, multiprocessing
-    from base_vnf import _run_health_server, NUM_WORKERS, HEALTH_PORT, make_shared_udp_socket
+    from base_vnf import (_run_health_server, _set_health_state, NUM_WORKERS,
+                          HEALTH_PORT, make_shared_udp_socket)
 
     logging.basicConfig(
         level=logging.INFO,
@@ -708,10 +712,6 @@ def _dpi_run(cls, vnf_name: str, config: dict):
     )
     log = logging.getLogger(vnf_name)
     log.info(f"[{vnf_name}] Starting DPI with {NUM_WORKERS} worker processes")
-
-    threading.Thread(
-        target=_run_health_server, args=(HEALTH_PORT,), daemon=True
-    ).start()
 
     stop_event = multiprocessing.Event()
 
@@ -724,16 +724,21 @@ def _dpi_run(cls, vnf_name: str, config: dict):
     signal.signal(signal.SIGTERM, _sig)
     signal.signal(signal.SIGINT,  _sig)
 
+    # Fork while still single-threaded (see base_vnf.run); health thread starts afterwards
+    heartbeat = multiprocessing.Array("d", [time.time()] * NUM_WORKERS, lock=False)
     workers = []
     for i in range(NUM_WORKERS):
         p = multiprocessing.Process(
             target=_dpi_worker_process,
-            args=(i, vnf_name, config, stop_event, udp_input_sock),
+            args=(i, vnf_name, config, stop_event, udp_input_sock, heartbeat),
             name=f"{vnf_name}-worker-{i}",
         )
         p.start()
         log.info(f"[{vnf_name}] Worker {i} started (PID {p.pid})")
         workers.append(p)
+
+    _set_health_state(workers, heartbeat)
+    threading.Thread(target=_run_health_server, args=(HEALTH_PORT,), daemon=True).start()
 
     for p in workers:
         p.join()
