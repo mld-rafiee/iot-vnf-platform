@@ -41,7 +41,7 @@ import random
 
 SENSOR_TYPES_SFC1 = [
     "temperature", "humidity", "co2",
-    "vibration", "pressure", "power",
+    "vibration", "pressure", "power_consumption",
 ]
 
 SENSOR_TYPES_SFC2 = [
@@ -162,8 +162,8 @@ def generate_zone_rules() -> list:
     zone_policies = {
         "campus_a":   SENSOR_TYPES_SFC1,
         "campus_b":   SENSOR_TYPES_SFC1,
-        "factory_1":  ["vibration", "pressure", "power"],
-        "factory_2":  ["vibration", "pressure", "power"],
+        "factory_1":  ["vibration", "pressure", "power_consumption"],
+        "factory_2":  ["vibration", "pressure", "power_consumption"],
         "datacenter": SENSOR_TYPES_SFC2,
     }
 
@@ -198,7 +198,7 @@ def generate_time_window_rules() -> list:
     for gw in ZONES["factory_1"] + ZONES["factory_2"]:
         if gw in BLOCKED_GATEWAYS:
             continue
-        for sensor_type in ["vibration", "pressure", "power"]:
+        for sensor_type in ["vibration", "pressure", "power_consumption"]:
             # ALLOW during shift hours (06:00-22:00)
             rules.append({
                 "comment":     f"TIME: ALLOW {gw} → {sensor_type} during shift (06-22)",
