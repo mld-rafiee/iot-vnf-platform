@@ -33,6 +33,7 @@ import os
 import queue
 import signal
 import socket
+import struct
 import threading
 import time
 from collections import deque
@@ -54,7 +55,8 @@ BATCH_TIMEOUT   = 0.010    # 10ms batch flush timeout
 METRICS_PORT    = 8000     # Prometheus scrape port
 HEALTH_PORT     = 8010     # Kubernetes liveness probe port (above metrics ports)
 REPORT_INTERVAL = 1.0      # metrics reporting interval (seconds)
-UDP_BUFFER_SIZE = 65535    # UDP receive buffer
+UDP_BUFFER_SIZE = 65535    # max datagram size for recvfrom()
+UDP_RCVBUF_BYTES = 4 * 1024 * 1024   # requested socket buffer (kernel caps it at net.core.rmem_max)
 
 
 # ── Health check HTTP server ───────────────────────────────────────────────────
@@ -83,12 +85,44 @@ def _run_health_server(port: int):
 
 # ── Worker process entry point ─────────────────────────────────────────────────
 
+def make_shared_udp_socket(port: int) -> socket.socket:
+    """
+    ONE UDP socket shared by all worker processes (created before the fork).
+
+    Why not SO_REUSEPORT with one socket per worker? The kernel then picks the
+    worker by hashing the sender's (ip, port). With only a handful of senders
+    the hash is lumpy: one worker receives most of the traffic and drops
+    datagrams while the others idle. With one shared socket, whichever worker
+    is free takes the next datagram, so the load balances itself and all
+    workers drain a single (larger) receive buffer.
+
+    The socket stays in blocking mode with a kernel-side receive timeout:
+    the kernel wakes ONE blocked reader per datagram (no thundering herd) and
+    recvfrom() returns every second so workers can notice the stop event.
+    """
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        # capped by net.core.rmem_max; the kernel doubles the accepted value
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, UDP_RCVBUF_BYTES)
+    except OSError as e:
+        log.warning(f"Could not enlarge UDP receive buffer: {e}")
+    s.bind(("0.0.0.0", port))
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, struct.pack("ll", 1, 0))
+    log.info(
+        f"UDP input 0.0.0.0:{port} shared by all workers "
+        f"(receive buffer {s.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)} bytes)"
+    )
+    return s
+
+
 def _worker_process(
     worker_id:  int,
     vnf_name:   str,
     config:     dict,
     vnf_class,          # the concrete VNF subclass
     stop_event: multiprocessing.Event,
+    udp_input_sock=None,   # shared UDP socket (middle/exit VNFs)
 ):
     """
     One worker process. Runs on its own CPU core.
@@ -141,17 +175,8 @@ def _worker_process(
         kafka_output_topic = transport["kafka_output_topic"]
 
     # ── UDP input socket (middle/exit VNFs) ────────────────────────────────────
-    udp_input = None
-    if transport.get("udp_input"):
-        udp_input = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        # SO_REUSEPORT lets multiple worker processes bind the same port
-        # Each gets its own independent receive queue in the kernel
-        # This is how real-world multi-process UDP servers work
-        udp_input.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-        udp_input.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        udp_input.bind(("0.0.0.0", transport["udp_input_port"]))
-        udp_input.settimeout(1.0)
-        log.info(f"UDP input bound to 0.0.0.0:{transport['udp_input_port']}")
+    # Shared socket created by the parent before the fork (see make_shared_udp_socket)
+    udp_input = udp_input_sock
 
     # ── UDP output socket (entry/middle VNFs) ──────────────────────────────────
     udp_output     = None
@@ -382,7 +407,7 @@ def _worker_process(
             try:
                 data, _ = udp_input.recvfrom(UDP_BUFFER_SIZE)
                 process_one(data)
-            except socket.timeout:
+            except (socket.timeout, BlockingIOError):
                 continue
             except Exception as e:
                 log.error(f"UDP receive error: {e}")
@@ -457,6 +482,10 @@ class BaseVNF(abc.ABC):
 
         stop_event = multiprocessing.Event()
 
+        udp_input_sock = None
+        if config["transport"].get("udp_input"):
+            udp_input_sock = make_shared_udp_socket(config["transport"]["udp_input_port"])
+
         # Handle SIGTERM gracefully (Kubernetes sends this on pod shutdown)
         def _handle_signal(sig, frame):
             log.info(f"[{vnf_name}] Received signal {sig}, stopping...")
@@ -470,7 +499,7 @@ class BaseVNF(abc.ABC):
         for i in range(NUM_WORKERS):
             p = multiprocessing.Process(
                 target=_worker_process,
-                args=(i, vnf_name, config, cls, stop_event),
+                args=(i, vnf_name, config, cls, stop_event, udp_input_sock),
                 name=f"{vnf_name}-worker-{i}",
             )
             p.start()

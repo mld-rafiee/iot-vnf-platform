@@ -480,6 +480,7 @@ def _dpi_worker_process(
     vnf_name:   str,
     config:     dict,
     stop_event,
+    udp_input_sock=None,   # shared UDP socket created by _dpi_run
 ):
     """
     Custom worker process for DPI — overrides base class worker
@@ -516,12 +517,8 @@ def _dpi_worker_process(
     transport = config["transport"]
     dpi_cfg   = config["dpi"]
 
-    # UDP input socket with SO_REUSEPORT
-    udp_input = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp_input.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
-    udp_input.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    udp_input.bind(("0.0.0.0", transport["udp_input_port"]))
-    udp_input.settimeout(1.0)
+    # Shared UDP socket created by the parent (see base_vnf.make_shared_udp_socket)
+    udp_input = udp_input_sock
 
     # Two UDP output sockets — one per SFC chain
     sfc1_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -686,7 +683,7 @@ def _dpi_worker_process(
         try:
             data, _ = udp_input.recvfrom(65535)
             process_one(data)
-        except socket.timeout:
+        except (socket.timeout, BlockingIOError):
             continue
         except Exception as e:
             log.error(f"UDP receive error: {e}")
@@ -703,7 +700,7 @@ _original_run = DPIVNF.run.__func__ if hasattr(DPIVNF.run, '__func__') else None
 @classmethod
 def _dpi_run(cls, vnf_name: str, config: dict):
     import logging, threading, signal, multiprocessing
-    from base_vnf import _run_health_server, NUM_WORKERS, HEALTH_PORT
+    from base_vnf import _run_health_server, NUM_WORKERS, HEALTH_PORT, make_shared_udp_socket
 
     logging.basicConfig(
         level=logging.INFO,
@@ -718,6 +715,8 @@ def _dpi_run(cls, vnf_name: str, config: dict):
 
     stop_event = multiprocessing.Event()
 
+    udp_input_sock = make_shared_udp_socket(config["transport"]["udp_input_port"])
+
     def _sig(sig, frame):
         log.info(f"[{vnf_name}] Signal {sig} — stopping")
         stop_event.set()
@@ -729,7 +728,7 @@ def _dpi_run(cls, vnf_name: str, config: dict):
     for i in range(NUM_WORKERS):
         p = multiprocessing.Process(
             target=_dpi_worker_process,
-            args=(i, vnf_name, config, stop_event),
+            args=(i, vnf_name, config, stop_event, udp_input_sock),
             name=f"{vnf_name}-worker-{i}",
         )
         p.start()
