@@ -3,6 +3,7 @@
 # DiskPressure, and the kubelet evicts the broker (all data lost).
 # retention.bytes is PER PARTITION (3 partitions per topic); old closed segments are
 # deleted when a partition exceeds it. segment.bytes is small so segments close often.
+# file.delete.delay.ms: deleted segments are removed from disk after 5 s instead of 60 s.
 # Total cap: about 3 GiB. Revisit when Kafka gets persistent storage (Phase 3).
 ---
 apiVersion: kafka.strimzi.io/v1
@@ -19,6 +20,7 @@ spec:
     retention.ms: 3600000
     retention.bytes: 262144000
     segment.bytes: 33554432
+    file.delete.delay.ms: 5000
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -34,6 +36,7 @@ spec:
     retention.ms: 3600000
     retention.bytes: 209715200
     segment.bytes: 33554432
+    file.delete.delay.ms: 5000
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -49,6 +52,7 @@ spec:
     retention.ms: 3600000
     retention.bytes: 104857600
     segment.bytes: 33554432
+    file.delete.delay.ms: 5000
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -64,6 +68,7 @@ spec:
     retention.ms: 3600000
     retention.bytes: 314572800
     segment.bytes: 33554432
+    file.delete.delay.ms: 5000
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -79,3 +84,4 @@ spec:
     retention.ms: 3600000
     retention.bytes: 157286400
     segment.bytes: 33554432
+    file.delete.delay.ms: 5000
