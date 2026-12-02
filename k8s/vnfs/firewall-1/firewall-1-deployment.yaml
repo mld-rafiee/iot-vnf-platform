@@ -90,5 +90,5 @@ spec:
               cpu: "500m"
               memory: "256Mi"
             limits:
-              cpu: "900m"
-              memory: "512Mi"
+              cpu: "1800m"
+              memory: "1Gi"

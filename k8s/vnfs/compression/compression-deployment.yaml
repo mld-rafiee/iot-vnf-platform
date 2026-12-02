@@ -43,7 +43,7 @@ spec:
             - name: OUTPUT_TOPIC
               value: "sfc1-egress"
             - name: BROTLI_QUALITY
-              value: "4"
+              value: "2"
             - name: BROTLI_LGWIN
               value: "22"
             - name: PYTHONUNBUFFERED
@@ -84,8 +84,8 @@ spec:
               cpu: "500m"
               memory: "256Mi"
             limits:
-              cpu: "900m"
-              memory: "512Mi"
+              cpu: "3800m"
+              memory: "1Gi"
 ---
 apiVersion: v1
 kind: Service

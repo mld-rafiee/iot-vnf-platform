@@ -95,8 +95,8 @@ spec:
               cpu: "600m"
               memory: "512Mi"
             limits:
-              cpu: "900m"
-              memory: "768Mi"
+              cpu: "1800m"
+              memory: "1Gi"
 
           volumeMounts:
             - name: snort-logs
