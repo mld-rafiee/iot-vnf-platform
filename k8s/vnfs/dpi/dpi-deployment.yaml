@@ -26,6 +26,11 @@ spec:
         prometheus.io/port: "8000"
     spec:
       # DPI is shared between SFC1 and SFC2 — pinned to worker-3
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: vnf
+          effect: NoSchedule
       nodeSelector:
         node-role.kubernetes.io/vnf: dpi
 

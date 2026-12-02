@@ -27,6 +27,11 @@ spec:
         prometheus.io/port: "8000"
     spec:
       # Pin to worker-1 — dedicated VNF node
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: vnf
+          effect: NoSchedule
       nodeSelector:
         node-role.kubernetes.io/vnf: firewall-1
 
