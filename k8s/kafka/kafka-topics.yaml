@@ -1,3 +1,9 @@
+# Kafka topics. Broker storage is EPHEMERAL (node root disk, ~20 GB), so every topic
+# is capped by size. Without caps the broker fills the disk, the node reports
+# DiskPressure, and the kubelet evicts the broker (all data lost).
+# retention.bytes is PER PARTITION (3 partitions per topic); old closed segments are
+# deleted when a partition exceeds it. segment.bytes is small so segments close often.
+# Total cap: about 3 GiB. Revisit when Kafka gets persistent storage (Phase 3).
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -10,7 +16,9 @@ spec:
   partitions: 3
   replicas: 1
   config:
-    retention.ms: 604800000  # 7 days
+    retention.ms: 3600000
+    retention.bytes: 262144000
+    segment.bytes: 33554432
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -23,7 +31,9 @@ spec:
   partitions: 3
   replicas: 1
   config:
-    retention.ms: 604800000
+    retention.ms: 3600000
+    retention.bytes: 209715200
+    segment.bytes: 33554432
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -36,7 +46,9 @@ spec:
   partitions: 3
   replicas: 1
   config:
-    retention.ms: 604800000
+    retention.ms: 3600000
+    retention.bytes: 104857600
+    segment.bytes: 33554432
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -49,7 +61,9 @@ spec:
   partitions: 3
   replicas: 1
   config:
-    retention.ms: 604800000
+    retention.ms: 3600000
+    retention.bytes: 314572800
+    segment.bytes: 33554432
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -62,4 +76,6 @@ spec:
   partitions: 3
   replicas: 1
   config:
-    retention.ms: 604800000
+    retention.ms: 3600000
+    retention.bytes: 157286400
+    segment.bytes: 33554432
