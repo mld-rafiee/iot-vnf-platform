@@ -212,6 +212,17 @@ class FirewallVNF(BaseVNF):
         super().__init__(vnf_name, config, metrics, mem)
         self._fw = NFTablesFirewall(config["firewall"]["rules_path"])
         log.info(f"[{vnf_name}] Firewall VNF ready")
+        threading.Thread(target=self._connection_gauge_loop, daemon=True).start()
+
+    def _connection_gauge_loop(self):
+        while True:
+            time.sleep(1.0)
+            try:
+                self.metrics.fw_active_connections.labels(
+                    vnf=self.vnf_name
+                ).set(self.mem.stats()["active_flows"])
+            except Exception as e:
+                log.debug(f"gauge update failed: {e}")
 
     def get_flow_key(self, message: dict) -> tuple:
         """5-tuple flow key from message fields."""
@@ -257,9 +268,9 @@ class FirewallVNF(BaseVNF):
             return None
 
         self.metrics.fw_rules_matched.labels(vnf=self.vnf_name).inc()
-        self.metrics.fw_active_connections.labels(
-            vnf=self.vnf_name
-        ).set(self.mem.stats()["active_flows"])
+        # NOTE: fw_active_connections is updated once per second by
+        # _connection_gauge_loop(). mem.stats() sums the whole 30 s packet log,
+        # so calling it per message cost ~ms each and throttled the firewall.
 
         # Tag message as firewall-passed and record which rule matched
         message["fw_passed"]    = True

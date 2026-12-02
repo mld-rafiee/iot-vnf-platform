@@ -279,7 +279,7 @@ class Snort3Engine:
             "co2":         (0.0,     5000.0),
             "vibration":   (0.0,     100.0),
             "pressure":    (0.0,     1000.0),
-            "power":       (0.0,     100000.0),
+            "power_consumption": (0.0, 100000.0),
             "packet_loss": (0.0,     100.0),
             "latency":     (0.0,     10000.0),
             "throughput":  (0.0,     100000.0),
@@ -471,10 +471,6 @@ def build_config() -> dict:
     }
 
 
-if __name__ == "__main__":
-    config   = build_config()
-    vnf_name = os.environ.get("VNF_NAME", "dpi")
-    DPIVNF.run(vnf_name=vnf_name, config=config)
 
 
 # ── Custom worker override for dual-output routing ─────────────────────────────
@@ -536,6 +532,19 @@ def _dpi_worker_process(
     sfc2_host = dpi_cfg["sfc2_next_hop_host"]
     sfc2_port = dpi_cfg["sfc2_next_hop_port"]
 
+    # Resolve both next hops once (sendto() with a hostname = one DNS lookup
+    # per packet) and refresh every 30 s from the batch sender thread.
+    hop = {"sfc1": None, "sfc2": None}
+
+    def resolve_hops():
+        for key, host in (("sfc1", sfc1_host), ("sfc2", sfc2_host)):
+            try:
+                hop[key] = socket.gethostbyname(host)
+            except OSError as e:
+                log.error(f"Cannot resolve {host}: {e} (keeping previous IP)")
+
+    resolve_hops()
+
     # Batch queues per output
     sfc1_queue = deque()
     sfc2_queue = deque()
@@ -546,16 +555,20 @@ def _dpi_worker_process(
     def flush_sfc1():
         pkts = list(sfc1_queue); sfc1_queue.clear()
         for p in pkts:
-            sfc1_sock.sendto(p, (sfc1_host, sfc1_port))
+            sfc1_sock.sendto(p, (hop["sfc1"] or sfc1_host, sfc1_port))
 
     def flush_sfc2():
         pkts = list(sfc2_queue); sfc2_queue.clear()
         for p in pkts:
-            sfc2_sock.sendto(p, (sfc2_host, sfc2_port))
+            sfc2_sock.sendto(p, (hop["sfc2"] or sfc2_host, sfc2_port))
 
     def batch_sender():
+        last_resolve = time.time()
         while not stop_event.is_set():
             time.sleep(BATCH_TIMEOUT)
+            if time.time() - last_resolve > 30:
+                resolve_hops()
+                last_resolve = time.time()
             with queue_lock:
                 if sfc1_queue: flush_sfc1()
                 if sfc2_queue: flush_sfc2()
@@ -720,3 +733,9 @@ def _dpi_run(cls, vnf_name: str, config: dict):
     log.info(f"[{vnf_name}] All workers stopped")
 
 DPIVNF.run = _dpi_run
+
+
+if __name__ == "__main__":
+    config   = build_config()
+    vnf_name = os.environ.get("VNF_NAME", "dpi")
+    DPIVNF.run(vnf_name=vnf_name, config=config)

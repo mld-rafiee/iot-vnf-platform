@@ -160,6 +160,20 @@ def _worker_process(
     if udp_output_host:
         udp_output = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
+    # Resolve the next hop ONCE and refresh it periodically.
+    # sendto() with a hostname makes Python do a DNS lookup for EVERY packet;
+    # in Kubernetes that costs milliseconds each (search-domain expansion).
+    next_hop = {"ip": None}
+
+    def resolve_next_hop():
+        try:
+            next_hop["ip"] = socket.gethostbyname(udp_output_host)
+        except OSError as e:
+            log.error(f"Cannot resolve {udp_output_host}: {e} (keeping previous IP)")
+
+    if udp_output_host:
+        resolve_next_hop()
+
     # ── UDP batch send queue ───────────────────────────────────────────────────
     send_queue      = deque()
     send_queue_lock = threading.Lock()
@@ -175,13 +189,19 @@ def _worker_process(
         q.clear()
         for pkt in packets:
             try:
-                udp_output.sendto(pkt, (udp_output_host, udp_output_port))
+                udp_output.sendto(
+                    pkt, (next_hop["ip"] or udp_output_host, udp_output_port)
+                )
             except Exception as e:
                 log.error(f"UDP send error: {e}")
 
     def batch_sender_loop():
+        last_resolve = time.time()
         while not stop_event.is_set():
             time.sleep(BATCH_TIMEOUT)
+            if udp_output_host and time.time() - last_resolve > 30:
+                resolve_next_hop()
+                last_resolve = time.time()
             with send_queue_lock:
                 if send_queue:
                     _flush(send_queue)
