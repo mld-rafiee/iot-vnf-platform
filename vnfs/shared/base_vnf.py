@@ -36,6 +36,7 @@ import socket
 import struct
 import threading
 import time
+import encodings.idna   # pre-import the lazily loaded hostname codec before any fork
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Optional
@@ -61,14 +62,44 @@ UDP_RCVBUF_BYTES = 4 * 1024 * 1024   # requested socket buffer (kernel caps it a
 
 # ── Health check HTTP server ───────────────────────────────────────────────────
 
+# Health state, set by the parent AFTER the workers are forked
+_WORKERS = []
+_HEARTBEAT = None
+HEARTBEAT_MAX_AGE = 15.0   # seconds without a worker loop iteration => worker is hung
+
+
+def _set_health_state(workers, heartbeat):
+    global _WORKERS, _HEARTBEAT
+    _WORKERS, _HEARTBEAT = workers, heartbeat
+
+
+def _workers_healthy():
+    """
+    Healthy only if every worker process is alive AND recently completed a loop
+    iteration. A pod whose workers are deadlocked or silently dead must NOT
+    report healthy (that is how a stuck DPI looked "Ready" for 20 minutes).
+    """
+    if _HEARTBEAT is None or not _WORKERS:
+        return False, "workers not started"
+    now = time.time()
+    for i, p in enumerate(_WORKERS):
+        if not p.is_alive():
+            return False, f"worker {i} is dead"
+        age = now - _HEARTBEAT[i]
+        if age > HEARTBEAT_MAX_AGE:
+            return False, f"worker {i} silent for {age:.0f}s"
+    return True, "ok"
+
+
 class _HealthHandler(BaseHTTPRequestHandler):
     """Minimal HTTP handler for Kubernetes liveness/readiness probes."""
 
     def do_GET(self):
         if self.path in ("/health", "/ready"):
-            self.send_response(200)
+            ok, why = _workers_healthy()
+            self.send_response(200 if ok else 503)
             self.end_headers()
-            self.wfile.write(b"ok")
+            self.wfile.write(b"ok" if ok else why.encode())
         else:
             self.send_response(404)
             self.end_headers()
@@ -123,6 +154,7 @@ def _worker_process(
     vnf_class,          # the concrete VNF subclass
     stop_event: multiprocessing.Event,
     udp_input_sock=None,   # shared UDP socket (middle/exit VNFs)
+    heartbeat=None,        # shared array: each worker writes its last-alive time
 ):
     """
     One worker process. Runs on its own CPU core.
@@ -391,6 +423,8 @@ def _worker_process(
     if kafka_consumer:
         # Entry VNF — poll Kafka
         while not stop_event.is_set():
+            if heartbeat is not None:
+                heartbeat[worker_id] = time.time()
             msg = kafka_consumer.poll(timeout=1.0)
             if msg is None:
                 continue
@@ -404,6 +438,8 @@ def _worker_process(
     elif udp_input:
         # Middle/exit VNF — receive UDP
         while not stop_event.is_set():
+            if heartbeat is not None:
+                heartbeat[worker_id] = time.time()
             try:
                 data, _ = udp_input.recvfrom(UDP_BUFFER_SIZE)
                 process_one(data)
@@ -473,13 +509,6 @@ class BaseVNF(abc.ABC):
         log = logging.getLogger(vnf_name)
         log.info(f"[{vnf_name}] Starting with {NUM_WORKERS} worker processes")
 
-        # Health server in main process
-        threading.Thread(
-            target=_run_health_server,
-            args=(HEALTH_PORT,),
-            daemon=True,
-        ).start()
-
         stop_event = multiprocessing.Event()
 
         udp_input_sock = None
@@ -494,17 +523,24 @@ class BaseVNF(abc.ABC):
         signal.signal(signal.SIGTERM, _handle_signal)
         signal.signal(signal.SIGINT,  _handle_signal)
 
-        # Spawn worker processes
+        # Fork the workers while this process is still SINGLE-THREADED. Forking while
+        # another thread holds a lock (import lock, logging, ...) leaves that lock
+        # held forever in every child: the workers hang at startup.
+        heartbeat = multiprocessing.Array("d", [time.time()] * NUM_WORKERS, lock=False)
         workers = []
         for i in range(NUM_WORKERS):
             p = multiprocessing.Process(
                 target=_worker_process,
-                args=(i, vnf_name, config, cls, stop_event, udp_input_sock),
+                args=(i, vnf_name, config, cls, stop_event, udp_input_sock, heartbeat),
                 name=f"{vnf_name}-worker-{i}",
             )
             p.start()
             log.info(f"[{vnf_name}] Worker {i} started (PID {p.pid})")
             workers.append(p)
+
+        # Forks are done: only now start the health thread
+        _set_health_state(workers, heartbeat)
+        threading.Thread(target=_run_health_server, args=(HEALTH_PORT,), daemon=True).start()
 
         # Wait for all workers
         for p in workers:
