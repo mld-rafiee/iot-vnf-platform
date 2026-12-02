@@ -25,6 +25,11 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8000"
     spec:
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: vnf
+          effect: NoSchedule
       nodeSelector:
         node-role.kubernetes.io/vnf: firewall-2
 
