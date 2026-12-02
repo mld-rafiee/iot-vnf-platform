@@ -23,7 +23,7 @@ spec:
                   - key: kubernetes.io/hostname
                     operator: In
                     values:
-                      - tool-node-1
+                      - edge-node
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka
