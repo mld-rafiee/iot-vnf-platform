@@ -585,6 +585,17 @@ def _dpi_worker_process(
     window_start      = time.time()
     last_delay        = None
 
+    # Cache the labelled child metrics ONCE. Calling .labels() in the per-message
+    # path costs ~1.5 us each (hash + lock) and runs 7 times per message.
+    _lbl = f"{vnf_name}-w{worker_id}"
+    m_bytes_ingress = metrics.bytes_ingress.labels(vnf=_lbl)
+    m_packets_ingress = metrics.packets_ingress.labels(vnf=_lbl)
+    m_bytes_egress = metrics.bytes_egress.labels(vnf=_lbl)
+    m_packets_egress = metrics.packets_egress.labels(vnf=_lbl)
+    m_messages_processed = metrics.messages_processed.labels(vnf=_lbl)
+    m_processing_delay = metrics.processing_delay.labels(vnf=_lbl)
+    m_packet_delay_variation = metrics.packet_delay_variation.labels(vnf=_lbl)
+
     def process_one(raw_bytes):
         nonlocal bytes_window, last_delay
 
@@ -597,8 +608,8 @@ def _dpi_worker_process(
             ).inc()
             return
 
-        metrics.bytes_ingress.labels(vnf=f"{vnf_name}-w{worker_id}").inc(len(raw_bytes))
-        metrics.packets_ingress.labels(vnf=f"{vnf_name}-w{worker_id}").inc()
+        m_bytes_ingress.inc(len(raw_bytes))
+        m_packets_ingress.inc()
 
         flow_key = vnf.get_flow_key(message)
         mem.record_packet(raw_bytes, flow_key)
@@ -622,14 +633,10 @@ def _dpi_worker_process(
         message["sfc_hops"][-1]["send_ts"]          = time.time()
         message["sfc_hops"][-1]["processing_delay"] = processing_time
 
-        metrics.processing_delay.labels(
-            vnf=f"{vnf_name}-w{worker_id}"
-        ).observe(processing_time)
+        m_processing_delay.observe(processing_time)
 
         if last_delay is not None:
-            metrics.packet_delay_variation.labels(
-                vnf=f"{vnf_name}-w{worker_id}"
-            ).observe(abs(processing_time - last_delay))
+            m_packet_delay_variation.observe(abs(processing_time - last_delay))
         last_delay = processing_time
 
         out_bytes  = json.dumps(result).encode("utf-8")
@@ -646,9 +653,9 @@ def _dpi_worker_process(
                 if len(sfc2_queue) >= BATCH_SIZE:
                     flush_sfc2()
 
-        metrics.bytes_egress.labels(vnf=f"{vnf_name}-w{worker_id}").inc(len(out_bytes))
-        metrics.packets_egress.labels(vnf=f"{vnf_name}-w{worker_id}").inc()
-        metrics.messages_processed.labels(vnf=f"{vnf_name}-w{worker_id}").inc()
+        m_bytes_egress.inc(len(out_bytes))
+        m_packets_egress.inc()
+        m_messages_processed.inc()
 
         with bytes_window_lock:
             bytes_window += len(out_bytes)
@@ -668,6 +675,8 @@ def _dpi_worker_process(
             metrics.throughput_mbps.labels(vnf=f"{vnf_name}-w{worker_id}").set(mbps)
             metrics.update_uptime()
             metrics.update_memory_stats(mem)
+            if worker_id == 0:
+                metrics.update_udp_stats()   # pod-level counters: report once
 
     threading.Thread(target=metrics_loop, daemon=True).start()
 

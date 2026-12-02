@@ -223,6 +223,17 @@ def _worker_process(
     last_delay        = None   # for jitter = |D(n) - D(n-1)|
     report_time       = time.time()
 
+    # Cache the labelled child metrics ONCE. Calling .labels() in the per-message
+    # path costs ~1.5 us each (hash + lock) and runs 7 times per message.
+    _lbl = f"{vnf_name}-w{worker_id}"
+    m_bytes_ingress = metrics.bytes_ingress.labels(vnf=_lbl)
+    m_packets_ingress = metrics.packets_ingress.labels(vnf=_lbl)
+    m_bytes_egress = metrics.bytes_egress.labels(vnf=_lbl)
+    m_packets_egress = metrics.packets_egress.labels(vnf=_lbl)
+    m_messages_processed = metrics.messages_processed.labels(vnf=_lbl)
+    m_processing_delay = metrics.processing_delay.labels(vnf=_lbl)
+    m_packet_delay_variation = metrics.packet_delay_variation.labels(vnf=_lbl)
+
     def process_one(raw_bytes: bytes):
         nonlocal bytes_window, last_delay
 
@@ -238,8 +249,8 @@ def _worker_process(
         msg_size = len(raw_bytes)
 
         # ETSI IFA-027: ingress CP metrics
-        metrics.bytes_ingress.labels(vnf=f"{vnf_name}-w{worker_id}").inc(msg_size)
-        metrics.packets_ingress.labels(vnf=f"{vnf_name}-w{worker_id}").inc()
+        m_bytes_ingress.inc(msg_size)
+        m_packets_ingress.inc()
 
         # Memory tracking
         flow_key = vnf_instance.get_flow_key(message)
@@ -273,16 +284,12 @@ def _worker_process(
         message["sfc_hops"][-1]["processing_delay"] = processing_time
 
         # Processing delay histogram
-        metrics.processing_delay.labels(
-            vnf=f"{vnf_name}-w{worker_id}"
-        ).observe(processing_time)
+        m_processing_delay.observe(processing_time)
 
         # Jitter = |current_delay - previous_delay| (RFC 3550)
         if last_delay is not None:
             jitter = abs(processing_time - last_delay)
-            metrics.packet_delay_variation.labels(
-                vnf=f"{vnf_name}-w{worker_id}"
-            ).observe(jitter)
+            m_packet_delay_variation.observe(jitter)
         last_delay = processing_time
 
         # Serialize result
@@ -301,15 +308,9 @@ def _worker_process(
             batch_send(out_bytes)
 
         # Egress metrics
-        metrics.bytes_egress.labels(
-            vnf=f"{vnf_name}-w{worker_id}"
-        ).inc(out_size)
-        metrics.packets_egress.labels(
-            vnf=f"{vnf_name}-w{worker_id}"
-        ).inc()
-        metrics.messages_processed.labels(
-            vnf=f"{vnf_name}-w{worker_id}"
-        ).inc()
+        m_bytes_egress.inc(out_size)
+        m_packets_egress.inc()
+        m_messages_processed.inc()
 
         with bytes_window_lock:
             bytes_window += out_size
@@ -349,6 +350,8 @@ def _worker_process(
             # Uptime + memory
             metrics.update_uptime()
             metrics.update_memory_stats(mem)
+            if worker_id == 0:
+                metrics.update_udp_stats()   # pod-level counters: report once
 
             log.info(
                 f"throughput: {mbps:.2f} Mbps | "
