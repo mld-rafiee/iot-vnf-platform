@@ -1,0 +1,77 @@
+name: dpi-image-test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "vnfs/dpi/**"
+      - "vnfs/shared/**"
+      - ".github/workflows/dpi-image-test.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  integration:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the DPI image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: vnfs/dpi/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: dpi:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start the test network, the stand-in for the next VNFs, and the DPI container
+        run: |
+          docker network create dpitest
+          docker run -d --name tester --network dpitest \
+            -v "$PWD/vnfs/dpi/tests:/tests:ro" python:3.11-slim sleep 3600
+          docker run -d --name dpi --network dpitest \
+            --cap-add NET_RAW --cap-add NET_ADMIN \
+            -e SFC1_NEXT_HOP_HOST=tester -e SFC1_NEXT_HOP_PORT=9002 \
+            -e SFC2_NEXT_HOP_HOST=tester -e SFC2_NEXT_HOP_PORT=9004 \
+            dpi:test
+
+      - name: Run the integration test
+        run: docker exec tester python /tests/integration_test.py | tee test.log
+
+      - name: Logs and summary
+        if: always()
+        run: |
+          docker logs dpi > dpi.log 2>&1 || true
+          {
+            echo '### Integration test'; echo '```'; tail -60 test.log 2>/dev/null; echo '```'
+            echo '### DPI container log (tail)'; echo '```'; tail -70 dpi.log; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log in to GHCR
+        if: success()
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the tested image
+        if: success()
+        run: |
+          IMAGE=ghcr.io/${{ github.repository }}/dpi
+          docker tag dpi:test "$IMAGE:latest"
+          docker tag dpi:test "$IMAGE:${{ github.sha }}"
+          if docker push "$IMAGE:latest" && docker push "$IMAGE:${{ github.sha }}"; then
+            echo "Published $IMAGE:latest and :${{ github.sha }} (the image that just passed the test)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**Publishing FAILED**: the workflow has no write access to the dpi package (package settings, Manage Actions access). The tests passed; build the image locally instead." >> "$GITHUB_STEP_SUMMARY"
+          fi

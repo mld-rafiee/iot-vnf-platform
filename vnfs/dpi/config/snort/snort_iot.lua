@@ -27,5 +27,6 @@ ips =
 alert_json =
 {
     file = true,
+    limit = 100,   -- MB: the file rolls over at this size; old files are cleaned up by the DPI forwarder
     fields = 'timestamp sid gid rev msg class priority proto src_ap dst_ap action'
 }
