@@ -4,10 +4,12 @@
 # stops, so Kubernetes restarts the pod. There is no fallback: a DPI pod without a
 # running Snort is not a DPI pod.
 set -uo pipefail
+# stdbuf: Snort writes with plain stdio, which buffers fully when stdout is a file;
+# line buffering makes its messages (and the container log) appear as they happen.
 
 IFACE="${SNORT_IFACE:-eth0}"
 LOG_DIR="${SNORT_LOG_DIR:-/var/log/snort}"
-SNORT_CMD="${SNORT_CMD:-snort --daq-dir /usr/local/lib/daq --daq afpacket --daq-mode passive -i ${IFACE} -c /etc/snort/snort_iot.lua -l ${LOG_DIR} -k none}"
+SNORT_CMD="${SNORT_CMD:-stdbuf -oL -eL snort --daq-dir /usr/local/lib/daq --daq afpacket --daq-mode passive -i ${IFACE} -c /etc/snort/snort_iot.lua -l ${LOG_DIR} -k none}"
 APP_CMD="${APP_CMD:-python3 /app/main.py}"
 
 mkdir -p "$LOG_DIR"

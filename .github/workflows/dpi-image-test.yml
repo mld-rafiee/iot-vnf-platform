@@ -12,6 +12,10 @@ permissions:
   contents: read
   packages: write
 
+defaults:
+  run:
+    shell: bash      # bash -eo pipefail: a failing command before '| tee' now fails the step
+
 jobs:
   integration:
     runs-on: ubuntu-22.04
@@ -46,6 +50,15 @@ jobs:
 
       - name: Run the integration test
         run: docker exec tester python /tests/integration_test.py | tee test.log
+
+      - name: Diagnostics from inside the DPI container (only if something failed)
+        if: failure()
+        run: |
+          {
+            echo '### Inside the DPI container'; echo '```'
+            docker exec dpi sh -c 'echo "--- processes (comm / argv0) ---"; for p in /proc/[0-9]*; do echo "$(basename $p) comm=$(cat $p/comm 2>/dev/null) argv0=$(tr "\0" " " < $p/cmdline 2>/dev/null | cut -c1-60)"; done; echo "--- /var/log/snort ---"; ls -l /var/log/snort; echo "--- snort.out (tail) ---"; tail -8 /var/log/snort/snort.out; echo "--- /proc/net/packet ---"; cat /proc/net/packet; echo "--- health ---"; python3 -c "import urllib.request,urllib.error\ntry: print(urllib.request.urlopen(\"http://localhost:8010/ready\").read())\nexcept urllib.error.HTTPError as e: print(e.code, e.read())"' 2>&1 | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Logs and summary
         if: always()

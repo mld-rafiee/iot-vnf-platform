@@ -1,67 +1,71 @@
 name: snort3-base
 
 on:
-    workflow_dispatch:
-    push:
-        paths:
-            - "vnfs/dpi/snort3-base/**"
-            - ".github/workflows/snort3-base.yml"
+  workflow_dispatch:
+  push:
+    paths:
+      - "vnfs/dpi/snort3-base/**"
+      - ".github/workflows/snort3-base.yml"
 
 permissions:
-    contents: read
-    packages: write
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    shell: bash      # bash -eo pipefail: a failing command before '| tee' now fails the step
 
 env:
-    SNORT_VERSION: "3.12.4.0"
-    IMAGE: ghcr.io/${{ github.repository }}/snort3-base
+  SNORT_VERSION: "3.12.4.0"
+  IMAGE: ghcr.io/${{ github.repository }}/snort3-base
 
 jobs:
-    build-test-push:
-        runs-on: ubuntu-22.04
-        timeout-minutes: 120
-        steps:
-            - uses: actions/checkout@v4
+  build-test-push:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
 
-            - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v3
 
-            - name: Build (amd64) and load locally for testing
-              uses: docker/build-push-action@v6
-              with:
-                  context: vnfs/dpi/snort3-base
-                  platforms: linux/amd64
-                  build-args: |
-                      SNORT_VERSION=${{ env.SNORT_VERSION }}
-                  load: true
-                  push: false
-                  tags: snort3-base:test
-                  cache-from: type=gha
-                  cache-to: type=gha,mode=max
+      - name: Build (amd64) and load locally for testing
+        uses: docker/build-push-action@v6
+        with:
+          context: vnfs/dpi/snort3-base
+          platforms: linux/amd64
+          build-args: |
+            SNORT_VERSION=${{ env.SNORT_VERSION }}
+          load: true
+          push: false
+          tags: snort3-base:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
-            - name: Versions
-              run: |
-                  docker run --rm snort3-base:test snort -V | tee versions.txt
-                  docker run --rm snort3-base:test cat /usr/local/share/snort3-versions.txt | tee -a versions.txt
-                  { echo '```'; cat versions.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Versions
+        run: |
+          docker run --rm snort3-base:test snort -V | tee versions.txt
+          docker run --rm snort3-base:test cat /usr/local/share/snort3-versions.txt | tee -a versions.txt
+          { echo '```'; cat versions.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-            - name: Validate the default configuration
-              run: docker run --rm snort3-base:test snort -c /usr/local/etc/snort/snort.lua -T
+      - name: Validate the default configuration
+        run: docker run --rm snort3-base:test snort -c /usr/local/etc/snort/snort.lua -T
 
-            - name: Log in to GHCR
-              uses: docker/login-action@v3
-              with:
-                  registry: ghcr.io
-                  username: ${{ github.actor }}
-                  password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-            - name: Push
-              uses: docker/build-push-action@v6
-              with:
-                  context: vnfs/dpi/snort3-base
-                  platforms: linux/amd64
-                  build-args: |
-                      SNORT_VERSION=${{ env.SNORT_VERSION }}
-                  push: true
-                  tags: |
-                      ${{ env.IMAGE }}:${{ env.SNORT_VERSION }}
-                      ${{ env.IMAGE }}:latest
-                  cache-from: type=gha
+      - name: Push
+        uses: docker/build-push-action@v6
+        with:
+          context: vnfs/dpi/snort3-base
+          platforms: linux/amd64
+          build-args: |
+            SNORT_VERSION=${{ env.SNORT_VERSION }}
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.SNORT_VERSION }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha

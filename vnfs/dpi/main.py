@@ -36,30 +36,57 @@ def _snort_paths():
 
 
 def snort_process_alive() -> bool:
-    """True if a process named 'snort' exists in this container."""
+    """
+    True if a process running the 'snort' program exists in this container.
+
+    Snort 3 renames its own main thread to 'snort3' (visible in /proc/PID/comm), so the
+    program is identified by argv[0], which the rename does not change.
+    """
     for entry in os.listdir("/proc"):
         if entry.isdigit():
             try:
-                with open(f"/proc/{entry}/comm") as f:
-                    if f.read().strip() == "snort":
-                        return True
+                with open(f"/proc/{entry}/cmdline", "rb") as f:
+                    argv0 = f.read().split(b"\0", 1)[0].decode(errors="replace")
             except OSError:
                 continue
+            if os.path.basename(argv0) == "snort":
+                return True
     return False
 
 
+def packet_socket_open(iface: str) -> bool:
+    """
+    True if an AF_PACKET socket is bound to iface in this network namespace.
+    Snort's afpacket DAQ opens one when it starts capturing.
+    """
+    try:
+        with open(f"/sys/class/net/{iface}/ifindex") as f:
+            ifindex = f.read().strip()
+        with open("/proc/net/packet") as f:
+            lines = f.read().splitlines()
+        col = lines[0].split().index("Iface")
+    except (OSError, ValueError, IndexError):
+        return False
+    return any(len(c) > col and c[col] == ifindex for c in (l.split() for l in lines[1:]))
+
+
 def snort_health():
-    """(ok, reason): Snort must be running and past its rule loading."""
+    """
+    (ok, reason): Snort must be running and capturing. Two independent signals say it is:
+    its 'Commencing packet processing' message, or an AF_PACKET socket on the interface
+    (the message can sit in a buffer when Snort's stdout is a file).
+    """
     out_path, _ = _snort_paths()
     if not snort_process_alive():
         return False, "snort is not running"
     try:
         with open(out_path, errors="replace") as f:
-            if SNORT_READY_MESSAGE not in f.read():
-                return False, "snort is starting (loading rules)"
+            said_ready = SNORT_READY_MESSAGE in f.read()
     except OSError:
-        return False, "snort output not found"
-    return True, "ok"
+        said_ready = False
+    if said_ready or packet_socket_open(os.environ.get("SNORT_IFACE", "eth0")):
+        return True, "ok"
+    return False, "snort is starting (loading rules)"
 
 
 ROLLED_FILE_MAX_AGE = 3600     # seconds: Snort keeps every rolled-over alert file forever
