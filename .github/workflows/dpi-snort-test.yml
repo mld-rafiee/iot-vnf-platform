@@ -1,0 +1,50 @@
+name: dpi-snort-test
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "vnfs/dpi/config/snort/**"
+      - "vnfs/dpi/tests/**"
+      - ".github/workflows/dpi-snort-test.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash      # bash -eo pipefail: a failing command before '| tee' now fails the step
+
+env:
+  SNORT_IMAGE: ghcr.io/${{ github.repository }}/snort3-base:3.13.2.0
+
+jobs:
+  rules:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate the test capture
+        run: |
+          pip install scapy
+          python3 vnfs/dpi/tests/make_test_pcap.py vnfs/dpi/tests/out
+
+      - name: Download the Snort 3 Community ruleset
+        run: |
+          mkdir -p /tmp/community
+          curl -fsSL -o /tmp/community.tar.gz https://snort.org/downloads/community/snort3-community-rules.tar.gz
+          tar -xzf /tmp/community.tar.gz -C /tmp/community
+          find /tmp/community -type f | head -20
+
+      - name: Validate the configuration and test the rules with Snort
+        run: |
+          docker run --rm \
+            -v "$PWD/vnfs/dpi:/work" \
+            -v /tmp/community:/community:ro \
+            "$SNORT_IMAGE" bash /work/tests/run_snort_tests.sh | tee test.log
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo '```'; tail -80 test.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

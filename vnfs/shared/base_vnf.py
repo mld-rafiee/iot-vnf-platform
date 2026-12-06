@@ -68,6 +68,14 @@ _HEARTBEAT = None
 HEARTBEAT_MAX_AGE = 15.0   # seconds without a worker loop iteration => worker is hung
 
 
+_EXTRA_HEALTH_CHECKS = []
+
+
+def add_health_check(fn):
+    """Register fn() -> (ok, reason). /health and /ready fail while any check fails."""
+    _EXTRA_HEALTH_CHECKS.append(fn)
+
+
 def _set_health_state(workers, heartbeat):
     global _WORKERS, _HEARTBEAT
     _WORKERS, _HEARTBEAT = workers, heartbeat
@@ -88,6 +96,10 @@ def _workers_healthy():
         age = now - _HEARTBEAT[i]
         if age > HEARTBEAT_MAX_AGE:
             return False, f"worker {i} silent for {age:.0f}s"
+    for check in _EXTRA_HEALTH_CHECKS:
+        ok, why = check()
+        if not ok:
+            return False, why
     return True, "ok"
 
 
