@@ -16,7 +16,7 @@ defaults:
     shell: bash      # bash -eo pipefail: a failing command before '| tee' now fails the step
 
 env:
-  SNORT_VERSION: "3.12.4.0"
+  SNORT_VERSION: "3.13.2.0"
   IMAGE: ghcr.io/${{ github.repository }}/snort3-base
 
 jobs:

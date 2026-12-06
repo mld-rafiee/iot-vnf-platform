@@ -3,8 +3,8 @@
 #   libdaq (packet I/O) first, then snort3 with configure_cmake.sh.
 FROM ubuntu:22.04 AS builder
 ARG DEBIAN_FRONTEND=noninteractive
-ARG SNORT_VERSION=3.12.4.0
-ARG LIBDAQ_REF=auto
+ARG SNORT_VERSION=3.13.2.0
+ARG LIBDAQ_REF=v3.0.29
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake pkg-config git ca-certificates \
@@ -16,7 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /src
 
-# libdaq: use the newest v3.* tag unless a tag is given
+# libdaq: pinned (Snort 3.13.2.0 needs libdaq >= 3.0.29). Pass LIBDAQ_REF=auto to take the newest v3.* tag.
 RUN set -eux; \
     if [ "$LIBDAQ_REF" = "auto" ]; then \
         LIBDAQ_REF=$(git ls-remote --tags --refs https://github.com/snort3/libdaq.git 'v3.*' \
