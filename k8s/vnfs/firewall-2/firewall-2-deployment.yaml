@@ -43,24 +43,52 @@ spec:
               value: "firewall-2"
             - name: SFC_CHAIN
               value: "sfc2"
-            - name: KAFKA_BOOTSTRAP_SERVERS
-              value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
             - name: NEXT_HOP_HOST
               value: "dpi-svc.vnf.svc.cluster.local"
             - name: NEXT_HOP_PORT
               value: "9001"
-            - name: RULES_PATH
-              value: "/app/config/rules.json"
+            # nftables policy size (small=500, medium=1500, large=10000 rules)
+            - name: FW_PROFILE
+              value: "medium"
+            # Shift-hour rules (nftables meta hour) use the site's local time
+            - name: TZ
+              value: "Europe/Oslo"
             - name: PYTHONUNBUFFERED
               value: "1"
 
           securityContext:
             capabilities:
               add:
-                - NET_ADMIN
-                - NET_RAW
+                - NET_ADMIN   # load the nftables ruleset in the pod's network namespace
 
           ports:
+            - containerPort: 5001
+              protocol: UDP
+              name: iot-temperatu
+            - containerPort: 5002
+              protocol: UDP
+              name: iot-humidity
+            - containerPort: 5003
+              protocol: UDP
+              name: iot-co2
+            - containerPort: 5004
+              protocol: UDP
+              name: iot-vibration
+            - containerPort: 5005
+              protocol: UDP
+              name: iot-pressure
+            - containerPort: 5006
+              protocol: UDP
+              name: iot-power-con
+            - containerPort: 5007
+              protocol: UDP
+              name: iot-packet-lo
+            - containerPort: 5008
+              protocol: UDP
+              name: iot-latency
+            - containerPort: 5009
+              protocol: UDP
+              name: iot-throughpu
             - containerPort: 8000
               name: metrics-w0
             - containerPort: 8001

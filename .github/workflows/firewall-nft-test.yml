@@ -1,0 +1,42 @@
+name: firewall-nft-test
+
+# Real packets through the real kernel nftables, in a private network namespace.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "vnfs/firewall/**"
+      - "vnfs/shared/**"
+      - ".github/workflows/firewall-nft-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install nftables and VNF dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables
+          python -m pip install -r vnfs/firewall/requirements.txt
+          { echo '```'; nft --version; uname -r; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Ruleset matches the reference engine (both chains, shift open and closed)
+        run: |
+          set -o pipefail
+          sudo unshare -n "$(which python)" vnfs/firewall/tests/test_nft_ruleset.py | tee ruleset.log
+          { echo '```'; grep -v MISMATCH ruleset.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Firewall VNF end to end (nftables -> VNF -> next hop, metrics, no fallback)
+        run: |
+          set -o pipefail
+          sudo unshare -n "$(which python)" vnfs/firewall/tests/test_firewall_vnf.py | tee vnf.log
+          { echo '```'; cat vnf.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
