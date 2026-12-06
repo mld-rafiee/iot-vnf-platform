@@ -32,11 +32,13 @@ RUN set -eux; \
     cd snort3 && bash ./configure_cmake.sh --prefix=/usr/local --build-type=Release --enable-tcmalloc; \
     cd build && make -j"$(nproc)" && make install && ldconfig
 
-# Work out which distro packages the runtime image needs, from the real binaries
+# Work out which distro packages the runtime image needs, from the real binaries.
+# Libraries are looked up by file name: ldd prints /lib/... while newer packages register /usr/lib/...
 RUN set -eux; \
     ldd /usr/local/bin/snort /usr/local/lib/daq/*.so \
-        | awk '/=> \//{print $3}' | sort -u \
-        | xargs -r dpkg -S 2>/dev/null | cut -d: -f1 | sort -u > /src/runtime-pkgs.txt; \
+        | awk '/=> \//{print $3}' | xargs -n1 basename | sort -u > /src/needed-libs.txt; \
+    while read -r lib; do dpkg -S "*/$lib" 2>/dev/null || true; done < /src/needed-libs.txt \
+        | cut -d: -f1 | sort -u > /src/runtime-pkgs.txt; \
     echo "runtime packages:"; cat /src/runtime-pkgs.txt; \
     /usr/local/bin/snort -V | tee -a /src/versions.txt
 
