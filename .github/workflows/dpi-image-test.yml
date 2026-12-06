@@ -51,14 +51,17 @@ jobs:
       - name: Run the integration test
         run: docker exec tester python /tests/integration_test.py | tee test.log
 
+      - name: Alerts Snort wrote, by rule
+        if: always()
+        run: |
+          docker cp vnfs/dpi/tests/alert_breakdown.sh dpi:/tmp/alert_breakdown.sh
+          { echo '### Alerts Snort wrote'; echo '```'; docker exec dpi bash /tmp/alert_breakdown.sh 2>&1; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Diagnostics from inside the DPI container (only if something failed)
         if: failure()
         run: |
-          {
-            echo '### Inside the DPI container'; echo '```'
-            docker exec dpi sh -c 'echo "--- processes (comm / argv0) ---"; for p in /proc/[0-9]*; do echo "$(basename $p) comm=$(cat $p/comm 2>/dev/null) argv0=$(tr "\0" " " < $p/cmdline 2>/dev/null | cut -c1-60)"; done; echo "--- /var/log/snort ---"; ls -l /var/log/snort; echo "--- snort.out (tail) ---"; tail -8 /var/log/snort/snort.out; echo "--- /proc/net/packet ---"; cat /proc/net/packet; echo "--- health ---"; python3 -c "import urllib.request,urllib.error\ntry: print(urllib.request.urlopen(\"http://localhost:8010/ready\").read())\nexcept urllib.error.HTTPError as e: print(e.code, e.read())"' 2>&1 | head -60
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          docker cp vnfs/dpi/tests/diagnostics.sh dpi:/tmp/diagnostics.sh
+          { echo '### Inside the DPI container'; echo '```'; docker exec dpi bash /tmp/diagnostics.sh 2>&1 | head -80; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Logs and summary
         if: always()
