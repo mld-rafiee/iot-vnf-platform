@@ -8,10 +8,10 @@ ARG LIBDAQ_REF=auto
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake pkg-config git ca-certificates \
-        autoconf automake libtool bison flex \
+        autoconf automake libtool bison flex libfl-dev \
         libpcap-dev libdumbnet-dev libluajit-5.1-dev zlib1g-dev libhwloc-dev \
         liblzma-dev libssl-dev libpcre2-dev libhyperscan-dev libunwind-dev \
-        libmnl-dev libnetfilter-queue-dev libsqlite3-dev libgoogle-perftools-dev uuid-dev \
+        libmnl-dev libnetfilter-queue-dev libsqlite3-dev libgoogle-perftools-dev uuid-dev libnuma-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -29,7 +29,7 @@ RUN set -eux; \
 RUN set -eux; \
     echo "snort ref: $SNORT_VERSION" | tee -a /src/versions.txt; \
     git clone --depth 1 --branch "$SNORT_VERSION" https://github.com/snort3/snort3.git; \
-    cd snort3 && ./configure_cmake.sh --prefix=/usr/local --build-type=Release --enable-tcmalloc; \
+    cd snort3 && bash ./configure_cmake.sh --prefix=/usr/local --build-type=Release --enable-tcmalloc; \
     cd build && make -j"$(nproc)" && make install && ldconfig
 
 # Work out which distro packages the runtime image needs, from the real binaries
