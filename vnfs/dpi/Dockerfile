@@ -1,6 +1,6 @@
 # DPI VNF: Snort 3 (IDS on the pod interface) + the Python forwarder.
 # Built from the repository root:  docker buildx build --file vnfs/dpi/Dockerfile .
-FROM ghcr.io/mld-rafiee/iot-vnf-platform/snort3-base:3.12.4.0
+FROM ghcr.io/mld-rafiee/iot-vnf-platform/snort3-base:3.13.2.0
 
 ARG DEBIAN_FRONTEND=noninteractive
 LABEL org.opencontainers.image.source="https://github.com/mld-rafiee/iot-vnf-platform"
