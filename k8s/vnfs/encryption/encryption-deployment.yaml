@@ -10,6 +10,8 @@ metadata:
     app.kubernetes.io/part-of: iot-vnf-platform
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: encryption
@@ -23,6 +25,11 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8000"
     spec:
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: vnf
+          effect: NoSchedule
       nodeSelector:
         node-role.kubernetes.io/vnf: encryption
 
@@ -86,8 +93,8 @@ spec:
               cpu: "500m"
               memory: "256Mi"
             limits:
-              cpu: "900m"
-              memory: "512Mi"
+              cpu: "3800m"
+              memory: "1Gi"
 ---
 apiVersion: v1
 kind: Service

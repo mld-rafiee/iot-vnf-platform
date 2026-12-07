@@ -10,6 +10,8 @@ metadata:
     app.kubernetes.io/part-of: iot-vnf-platform
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: dpi
@@ -24,6 +26,11 @@ spec:
         prometheus.io/port: "8000"
     spec:
       # DPI is shared between SFC1 and SFC2 — pinned to worker-3
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: vnf
+          effect: NoSchedule
       nodeSelector:
         node-role.kubernetes.io/vnf: dpi
 
@@ -35,8 +42,6 @@ spec:
           env:
             - name: VNF_NAME
               value: "dpi"
-            - name: KAFKA_BOOTSTRAP_SERVERS
-              value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
             - name: UDP_INPUT_PORT
               value: "9001"
             # SFC1 → Encryption on worker-4
@@ -49,14 +54,19 @@ spec:
               value: "nat-svc.vnf.svc.cluster.local"
             - name: SFC2_NEXT_HOP_PORT
               value: "9004"
-            - name: SNORT_CONFIG
-              value: "/etc/snort/snort.lua"
-            - name: SNORT_RULES_DIR
-              value: "/etc/snort/rules"
-            - name: SNORT_ALERT_LOG
-              value: "/var/log/snort/alert_fast.txt"
+            # Snort 3 runs as an IDS on this interface (see entrypoint.sh)
+            - name: SNORT_IFACE
+              value: "eth0"
             - name: PYTHONUNBUFFERED
               value: "1"
+
+          # Snort captures packets on the pod interface: AF_PACKET needs NET_RAW,
+          # and the afpacket DAQ always enables promiscuous mode (NET_ADMIN)
+          securityContext:
+            capabilities:
+              add:
+                - NET_RAW
+                - NET_ADMIN
 
           ports:
             - containerPort: 9001
@@ -73,11 +83,19 @@ spec:
             - containerPort: 8010
               name: health
 
+          # Snort compiles its rules at start-up: liveness and readiness only begin
+          # once the startup probe passes (up to 5 minutes)
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8010
+            periodSeconds: 5
+            failureThreshold: 60
+
           livenessProbe:
             httpGet:
               path: /health
               port: 8010
-            initialDelaySeconds: 20
             periodSeconds: 10
             failureThreshold: 3
 
@@ -85,16 +103,15 @@ spec:
             httpGet:
               path: /ready
               port: 8010
-            initialDelaySeconds: 15
             periodSeconds: 5
 
           resources:
             requests:
               cpu: "600m"
-              memory: "512Mi"
-            limits:
-              cpu: "900m"
               memory: "768Mi"
+            limits:
+              cpu: "1800m"
+              memory: "2Gi"
 
           volumeMounts:
             - name: snort-logs
@@ -102,7 +119,8 @@ spec:
 
       volumes:
         - name: snort-logs
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 1Gi
 ---
 # Service — gives DPI a stable DNS name for firewalls to target
 apiVersion: v1

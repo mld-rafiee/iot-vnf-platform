@@ -10,6 +10,8 @@ metadata:
     app.kubernetes.io/part-of: iot-vnf-platform
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: compression
@@ -23,6 +25,11 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8000"
     spec:
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: vnf
+          effect: NoSchedule
       nodeSelector:
         node-role.kubernetes.io/vnf: compression
 
@@ -34,14 +41,15 @@ spec:
           env:
             - name: VNF_NAME
               value: "compression"
-            - name: KAFKA_BOOTSTRAP_SERVERS
-              value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
             - name: UDP_INPUT_PORT
               value: "9003"
-            - name: OUTPUT_TOPIC
-              value: "sfc1-egress"
+            # Last VNF of SFC1: send to the IoT server
+            - name: SERVER_HOST
+              value: "iot-server-svc.ingest.svc.cluster.local"
+            - name: SERVER_PORT
+              value: "9100"
             - name: BROTLI_QUALITY
-              value: "4"
+              value: "2"
             - name: BROTLI_LGWIN
               value: "22"
             - name: PYTHONUNBUFFERED
@@ -82,8 +90,8 @@ spec:
               cpu: "500m"
               memory: "256Mi"
             limits:
-              cpu: "900m"
-              memory: "512Mi"
+              cpu: "3800m"
+              memory: "1Gi"
 ---
 apiVersion: v1
 kind: Service

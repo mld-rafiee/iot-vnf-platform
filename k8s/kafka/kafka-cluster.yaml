@@ -13,6 +13,17 @@ spec:
     - broker
   storage:
     type: ephemeral
+  template:
+    pod:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - edge-node
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka
@@ -41,6 +52,7 @@ spec:
       transaction.state.log.min.isr: 1
       default.replication.factor: 1
       min.insync.replicas: 1
+      log.retention.check.interval.ms: 15000
   entityOperator:
     topicOperator: {}
     userOperator: {}

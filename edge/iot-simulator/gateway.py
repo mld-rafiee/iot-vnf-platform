@@ -3,12 +3,23 @@ IoT Gateway — one instance per software gateway.
 
 Uses multiprocessing to bypass Python GIL:
 each producer process gets its own CPU core.
+
+Network path (like real devices): every reading is sent as a UDP packet
+straight to the first VNF of its chain (firewall-1 or firewall-2). Identity is
+in the UDP header (vnfs/shared/iot_ports.py): source port = this gateway's
+port block + device index, destination port = sensor type.
+A copy of every legitimate reading goes to Kafka `iot-raw` (ground truth for
+the data platform). A small configurable share of hostile packets (blocked
+sources, unknown sources, wrong-chain traffic) is mixed in, so the firewall
+rules see real traffic to drop; hostile packets are not written to iot-raw.
 """
 import collections
 import json
 import logging
 import multiprocessing
 import random
+import resource
+import socket
 import threading
 import time
 
@@ -16,6 +27,7 @@ from confluent_kafka import Producer as ConfluentProducer
 
 from devices import EnvironmentalSensor, IndustrialSensor, NetworkSensor
 from nne import NNEBandwidthShaper
+import iot_ports as P
 
 log = logging.getLogger(__name__)
 
@@ -33,8 +45,11 @@ _NUM_PRODUCERS = 4
 
 
 def _create_devices(n: int, gateway_id: str, rates: list) -> list:
+    if n > P.PORTS_PER_GATEWAY:
+        raise ValueError(f"{gateway_id}: {n} devices, but a gateway has only "
+                         f"{P.PORTS_PER_GATEWAY} source ports (iot_ports.py)")
     devices = []
-    for _ in range(n):
+    for idx in range(n):
         rand = random.random()
         cumulative = 0
         chosen_class = EnvironmentalSensor
@@ -45,6 +60,7 @@ def _create_devices(n: int, gateway_id: str, rates: list) -> list:
                 break
         sensor = chosen_class(gateway_id)
         sensor.rate = random.choice(rates)
+        sensor.source_port = P.device_source_port(gateway_id, idx)
         devices.append(sensor)
     return devices
 
@@ -54,7 +70,7 @@ def _device_worker(sensor, queue: multiprocessing.Queue, stop_event):
     while not stop_event.is_set():
         message = sensor.generate()
         try:
-            queue.put_nowait(message)
+            queue.put_nowait((sensor.source_port, message))
         except Exception:
             pass  # Drop if queue full
         time.sleep(interval)
@@ -78,6 +94,51 @@ def _producer_worker(
 
     bootstrap = config["kafka"]["bootstrap_servers"]
     topics = config["kafka"]["topics"]
+    entry = config["vnf_entry"]                       # chain -> first-VNF host
+    hostile_frac = float(config.get("hostile_traffic_fraction", 0.0))
+
+    # One socket per device port needs ~1000+ file descriptors per process;
+    # the container's default soft limit (often 1024) is too low.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    log.info(f"open-file limit raised from {soft} to {hard}")
+
+    # Hostile senders use small fixed port pools, so they never grow the socket count.
+    blocked_ports = [P.device_source_port(g, i) for g in ("gw-41", "gw-42", "gw-43") for i in range(16)]
+    unknown_ports = list(range(10000, 10016))
+
+    # One UDP socket per device source port, created on first use.
+    # SO_REUSEPORT lets the 4 producer processes bind the same device port.
+    socks = {}
+
+    def sock_for(sport: int) -> socket.socket:
+        s = socks.get(sport)
+        if s is None:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            s.bind(("0.0.0.0", sport))
+            socks[sport] = s
+        return s
+
+    # Resolve the firewall Services; refreshed every 30 s.
+    dst_ip = {}
+    last_resolve = 0.0
+
+    def resolve():
+        for chain, host in entry.items():
+            try:
+                dst_ip[chain] = socket.gethostbyname(host)
+            except OSError as e:
+                log.error(f"cannot resolve {host}: {e}")
+
+    def hostile_packet(sport, msg):
+        """One packet the firewall must drop: (source port, chain, kind)."""
+        kind = random.choice(("blocked_source", "unknown_source", "wrong_chain"))
+        if kind == "blocked_source":
+            return random.choice(blocked_ports), msg["sfc_target"], kind
+        if kind == "unknown_source":
+            return random.choice(unknown_ports), msg["sfc_target"], kind
+        return sport, ("sfc2" if msg["sfc_target"] == "sfc1" else "sfc1"), kind
     batch_size = config["sensor"]["batch_size"]
     report_interval = config["logging"]["report_interval_seconds"]
 
@@ -99,6 +160,8 @@ def _producer_worker(
     })
 
     total_bytes = 0
+    udp_errors = 0
+    hostile_sent = collections.Counter()
     last_report = time.time()
     window_bytes = 0
     window_start = time.time()
@@ -122,20 +185,38 @@ def _producer_worker(
         rate_bps = shaper.current_rate_bytes_per_sec() / _NUM_PRODUCERS
         batch_bytes = 0
 
-        for msg in batch:
-            topic_key = msg.get("sfc_target")
-            topic = topics["sfc1_ingress"] if topic_key == "sfc1" \
-                else topics["sfc2_ingress"]
+        if time.time() - last_resolve > 30:
+            resolve()
+            last_resolve = time.time()
 
+        for sport, msg in batch:
+            msg["tx_ts"] = time.time()   # leaves the gateway now (after queueing)
             msg_value = json.dumps(msg).encode("utf-8")
             msg_key = msg["sensor_id"].encode("utf-8")
             batch_bytes += len(msg_value)
+            dport = P.sensor_port(msg["type"])
 
             try:
-                producer.produce(topic, key=msg_key, value=msg_value)
+                sock_for(sport).sendto(msg_value, (dst_ip[msg["sfc_target"]], dport))
+            except (KeyError, OSError) as e:
+                udp_errors += 1
+                if udp_errors % 10000 == 1:
+                    log.error(f"UDP send error ({udp_errors} so far): {e!r}")
+            try:
                 producer.produce(topics["raw"], key=msg_key, value=msg_value)
             except Exception as e:
                 log.error(f"Kafka error: {e}")
+
+            if hostile_frac and random.random() < hostile_frac:
+                h_sport, h_chain, kind = hostile_packet(sport, msg)
+                try:
+                    sock_for(h_sport).sendto(msg_value, (dst_ip[h_chain], dport))
+                    hostile_sent[kind] += 1
+                    batch_bytes += len(msg_value)
+                except (KeyError, OSError) as e:
+                    udp_errors += 1
+                    if udp_errors % 10000 == 1:
+                        log.error(f"UDP send error ({udp_errors} so far): {e!r}")
 
         producer.poll(0)
 
@@ -161,7 +242,8 @@ def _producer_worker(
             log.info(
                 f"TX rate: {rate_mbps:.2f} Mbps | "
                 f"NNE target: {nne_mbps:.2f} Mbps | "
-                f"Queue: {queue.qsize()}"
+                f"Queue: {queue.qsize()} | "
+                f"hostile sent: {dict(hostile_sent)} | UDP errors: {udp_errors}"
             )
             total_bytes = 0
             last_report = now

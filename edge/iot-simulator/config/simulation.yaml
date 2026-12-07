@@ -5,9 +5,18 @@
 kafka:
   bootstrap_servers: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
   topics:
-    raw: "iot-raw"
-    sfc1_ingress: "sfc1-ingress"
-    sfc2_ingress: "sfc2-ingress"
+    raw: "iot-raw"          # copy of every legitimate reading (ground truth)
+
+# Devices send UDP straight to the first VNF of their chain (no broker in the
+# network path). Ports: vnfs/shared/iot_ports.py
+vnf_entry:
+  sfc1: "firewall-1-svc.vnf.svc.cluster.local"
+  sfc2: "firewall-2-svc.vnf.svc.cluster.local"
+
+# Share of extra hostile packets (blocked sources, unknown sources, wrong
+# chain) per legitimate reading. They exercise the firewall's drop rules and
+# are not written to iot-raw.
+hostile_traffic_fraction: 0.01
 
 nne:
   csv_path: "config/node_950_C.csv"
@@ -22,7 +31,7 @@ gateway:
   cycle_duration_seconds: 1800
 
 scaling:
-  mode: "dynamic"   # "dynamic" or "fixed"
+  mode: "fixed"   # "dynamic" or "fixed"
 
   fixed:
     gateways: 1

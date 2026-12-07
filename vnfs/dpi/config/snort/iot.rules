@@ -1,0 +1,13 @@
+# Payload signatures for the IoT messages that reach the DPI VNF (JSON in UDP, port 9001).
+# Snort 3 rule syntax. Local SIDs start at 1000000.
+# Hex bytes are used for characters that are awkward inside a rule string.
+
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD SQL injection UNION SELECT"; content:"union select", nocase; classtype:web-application-attack; sid:1000001; rev:1; )
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD SQL injection tautology"; content:"' or '1'='1", nocase; classtype:web-application-attack; sid:1000002; rev:1; )
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD SQL injection DROP TABLE"; content:"drop table", nocase; classtype:web-application-attack; sid:1000003; rev:1; )
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD shell invocation /bin/sh"; content:"/bin/sh"; classtype:shellcode-detect; sid:1000004; rev:1; )
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD command substitution"; content:"|24 28|"; classtype:attempted-admin; sid:1000005; rev:1; )
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD backtick command execution"; content:"|60|"; classtype:attempted-admin; sid:1000006; rev:1; )
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD path traversal"; content:"../../"; classtype:web-application-attack; sid:1000007; rev:1; )
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD script tag injection"; content:"<script", nocase; classtype:web-application-attack; sid:1000008; rev:1; )
+alert udp any any -> any 9001 ( msg:"IOT-PAYLOAD download and execute"; content:"wget http", nocase; classtype:attempted-user; sid:1000009; rev:1; )

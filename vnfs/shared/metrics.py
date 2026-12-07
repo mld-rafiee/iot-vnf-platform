@@ -51,6 +51,18 @@ RATIO_BUCKETS = (
 )
 
 
+def _read_udp_counters():
+    """(InDatagrams, RcvbufErrors) from this pod's network namespace."""
+    try:
+        with open("/proc/net/snmp") as f:
+            lines = [l for l in f if l.startswith("Udp:")]
+        names, vals = lines[0].split()[1:], lines[1].split()[1:]
+        d = dict(zip(names, (int(v) for v in vals)))
+        return d.get("InDatagrams", 0), d.get("RcvbufErrors", 0)
+    except Exception:
+        return None
+
+
 class VNFMetrics:
     """
     Prometheus metrics for one VNF worker process.
@@ -142,6 +154,21 @@ class VNFMetrics:
             "vnf_packet_loss_ratio",
             "Ratio of dropped to total messages (ETSI INF-010). "
             "Updated every reporting interval.",
+            ["vnf"],
+        )
+
+        # Datagrams delivered to / dropped from this pod's UDP sockets.
+        # RcvbufErrors = kernel dropped the datagram because the receive buffer
+        # was full, i.e. the VNF could not read fast enough (silent UDP loss).
+        self.udp_in_datagrams = Counter(
+            "vnf_udp_in_datagrams_total",
+            "UDP datagrams delivered to this VNF's sockets (kernel InDatagrams)",
+            ["vnf"],
+        )
+        self.udp_rcvbuf_errors = Counter(
+            "vnf_udp_rcvbuf_errors_total",
+            "UDP datagrams dropped by the kernel: receive buffer full "
+            "(kernel RcvbufErrors, ETSI frame loss)",
             ["vnf"],
         )
 
@@ -410,3 +437,27 @@ class VNFMetrics:
         total = processed + dropped
         ratio = dropped / total if total > 0 else 0.0
         self.packet_loss_ratio.labels(vnf=self.vnf_name).set(ratio)
+
+    def update_udp_stats(self):
+        """
+        Update UDP loss metrics from the kernel counters of this pod's network
+        namespace. All worker processes of a pod share these counters, so call
+        this from ONE worker only (worker 0). Sets vnf_packet_loss_ratio to
+        dropped / (delivered + dropped) over the last interval.
+        """
+        cur = _read_udp_counters()
+        if cur is None:
+            return
+        prev = getattr(self, "_prev_udp", None)
+        self._prev_udp = cur
+        if prev is None:
+            return
+        d_in, d_err = cur[0] - prev[0], cur[1] - prev[1]
+        if d_in < 0 or d_err < 0:
+            return
+        self.udp_in_datagrams.labels(vnf=self.vnf_name).inc(d_in)
+        self.udp_rcvbuf_errors.labels(vnf=self.vnf_name).inc(d_err)
+        total = d_in + d_err
+        self.packet_loss_ratio.labels(vnf=self.vnf_name).set(
+            d_err / total if total else 0.0
+        )
