@@ -25,38 +25,6 @@ spec:
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata:
-  name: sfc1-ingress
-  namespace: kafka
-  labels:
-    strimzi.io/cluster: iot-kafka
-spec:
-  partitions: 3
-  replicas: 1
-  config:
-    retention.ms: 3600000
-    retention.bytes: 209715200
-    segment.bytes: 33554432
-    file.delete.delay.ms: 5000
----
-apiVersion: kafka.strimzi.io/v1
-kind: KafkaTopic
-metadata:
-  name: sfc2-ingress
-  namespace: kafka
-  labels:
-    strimzi.io/cluster: iot-kafka
-spec:
-  partitions: 3
-  replicas: 1
-  config:
-    retention.ms: 3600000
-    retention.bytes: 104857600
-    segment.bytes: 33554432
-    file.delete.delay.ms: 5000
----
-apiVersion: kafka.strimzi.io/v1
-kind: KafkaTopic
-metadata:
   name: sfc1-egress
   namespace: kafka
   labels:

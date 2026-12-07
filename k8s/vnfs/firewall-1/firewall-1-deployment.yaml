@@ -125,3 +125,56 @@ spec:
             limits:
               cpu: "1800m"
               memory: "1Gi"
+---
+# Service — the address IoT devices send to (one UDP port per sensor type,
+# vnfs/shared/iot_ports.py). ClusterIP DNAT changes only the destination,
+# so the device's source port (its identity for nftables) is preserved.
+apiVersion: v1
+kind: Service
+metadata:
+  name: firewall-1-svc
+  namespace: vnf
+  labels:
+    app: firewall-1
+    app.kubernetes.io/part-of: iot-vnf-platform
+spec:
+  selector:
+    app: firewall-1
+  ports:
+    - name: iot-temperatu
+      protocol: UDP
+      port: 5001
+      targetPort: 5001
+    - name: iot-humidity
+      protocol: UDP
+      port: 5002
+      targetPort: 5002
+    - name: iot-co2
+      protocol: UDP
+      port: 5003
+      targetPort: 5003
+    - name: iot-vibration
+      protocol: UDP
+      port: 5004
+      targetPort: 5004
+    - name: iot-pressure
+      protocol: UDP
+      port: 5005
+      targetPort: 5005
+    - name: iot-power-con
+      protocol: UDP
+      port: 5006
+      targetPort: 5006
+    - name: iot-packet-lo
+      protocol: UDP
+      port: 5007
+      targetPort: 5007
+    - name: iot-latency
+      protocol: UDP
+      port: 5008
+      targetPort: 5008
+    - name: iot-throughpu
+      protocol: UDP
+      port: 5009
+      targetPort: 5009
+  type: ClusterIP

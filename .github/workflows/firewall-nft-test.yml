@@ -7,6 +7,7 @@ on:
     paths:
       - "vnfs/firewall/**"
       - "vnfs/shared/**"
+      - "edge/iot-simulator/**"
       - ".github/workflows/firewall-nft-test.yml"
 
 permissions:
@@ -26,7 +27,7 @@ jobs:
       - name: Install nftables and VNF dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables
-          python -m pip install -r vnfs/firewall/requirements.txt
+          python -m pip install -r vnfs/firewall/requirements.txt -r edge/iot-simulator/requirements.txt
           { echo '```'; nft --version; uname -r; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ruleset matches the reference engine (both chains, shift open and closed)
@@ -40,3 +41,9 @@ jobs:
           set -o pipefail
           sudo unshare -n "$(which python)" vnfs/firewall/tests/test_firewall_vnf.py | tee vnf.log
           { echo '```'; cat vnf.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Simulator -> firewall over real UDP (device source ports, hostile packets)
+        run: |
+          set -o pipefail
+          sudo unshare -n "$(which python)" edge/iot-simulator/tests/test_udp_path.py 2>&1 | grep -v rdkafka | tee sim.log
+          { echo '```'; grep -E "kernel drops|wrong-chain|\[|RESULT" sim.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
