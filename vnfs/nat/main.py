@@ -1,275 +1,148 @@
 """
-NAT VNF — Network Address Translation.
+NAT VNF - last VNF of SFC2:  DPI -> [NAT] -> server
 
-Position in SFC2 (last VNF):
-  DPI → [NAT on worker-6] → Kafka(sfc2-egress)
+Translation is done by the Linux kernel (nftables NAT + conntrack), like a
+real NAT gateway or carrier-grade NAT (NAPT, RFC 3022):
+  - The NAT process sends each message to the server from the device's
+    private source port (carried from the firewall as `src_port`).
+  - An nftables `snat to <NAT address>:<pool>` rule in postrouting rewrites
+    the source of every new flow to a free port from the pool, and
+    conntrack keeps the mapping for the flow's lifetime (UDP timeout).
+  - When the pool is exhausted, the kernel cannot create a mapping and the
+    packet is dropped, as on a real NAT.
+  - The server sees the translated source (NAT address : pool port).
+If the ruleset cannot be loaded, the pod exits. There is no Python fallback.
 
-Functionality:
-  - Receives JSON messages via UDP from DPI
-  - Performs Source NAT (SNAT): rewrites the gateway_id and
-    assigns a translated port from a port pool
-  - Maintains a stateful NAT translation table (same design as
-    your existing nat-vnf_stateful.py)
-  - Produces the NAT-translated message to Kafka sfc2-egress
-
-Why NAT for IoT:
-  In real deployments, IoT gateways sit behind NAT — their
-  private addresses are rewritten to a public routable address
-  before traffic reaches the core network. This VNF simulates
-  that boundary: gateway IDs (analogous to private IPs) are
-  mapped to translated IDs (analogous to public IP:port).
-
-  This is exactly the architecture in your paper:
-  SFC2 handles network sensor data routed through a NAT chain
-  before forwarding to the data pipeline.
-
-NAT table design:
-  - Port pool: 10000-60000 (50,000 ports — same as your code)
-  - Translation key: (gateway_id, sensor_type) → nat_port
-  - Reverse table: nat_port → (original_gateway_id, sensor_type)
-  - Thread-safe with per-process lock (each worker has own table)
-  - No expiry: ports held for session lifetime (stateful NAT)
-
-References:
-  - RFC 2663: IP Network Address Translator Terminology
-  - RFC 3022: Traditional IP NAT
-  - Your existing code: nat-vnf_stateful.py
+Python records the per-message delay and exports the kernel's NAT state
+(translated packets, active mappings, pool usage) to Prometheus.
 """
 
-import json
 import logging
 import os
+import resource
+import socket
+import subprocess
+import sys
 import threading
 import time
 from typing import Optional
 
-from base_vnf import BaseVNF
-from metrics import VNFMetrics
-from vnf_memory import VNFMemoryTracker
+from base_vnf import BaseVNF, add_health_check
 
 log = logging.getLogger(__name__)
 
-# NAT port pool range (matches your existing code)
-PORT_POOL_START = 10000
-PORT_POOL_END   = 60000
+TABLE = "vnf_nat"
+RULESET_PATH = "/tmp/nat.nft"
+POLL_S = 5.0
 
-# Public NAT address — analogous to the public IP after SNAT
-# In the testbed this is a logical identifier, not a real IP
-NAT_PUBLIC_ID = os.environ.get("NAT_PUBLIC_ID", "nat-gateway-public")
+SERVER_HOST = os.environ.get("SERVER_HOST", "iot-server-svc.ingest.svc.cluster.local")
+SERVER_PORT = int(os.environ.get("SERVER_PORT", "9100"))
+POOL_START = int(os.environ.get("NAT_POOL_START", "10000"))
+POOL_END = int(os.environ.get("NAT_POOL_END", "19999"))
+# The NAT's (public) address: the pod IP, from the Downward API.
+NAT_ADDRESS = os.environ.get("NAT_ADDRESS") or socket.gethostbyname(socket.gethostname())
 
 
-class NATTable:
-    """
-    Stateful NAT translation table.
+def ruleset() -> str:
+    return f"""table ip {TABLE}
+delete table ip {TABLE}
+table ip {TABLE} {{
+    counter snat_packets {{ }}
+    chain postrouting {{
+        type nat hook postrouting priority srcnat; policy accept;
+        udp dport {SERVER_PORT} counter name snat_packets snat ip to {NAT_ADDRESS}:{POOL_START}-{POOL_END}
+    }}
+}}
+"""
 
-    Maintains bidirectional mapping:
-      Forward:  (gateway_id, sensor_type) → nat_port
-      Reverse:  nat_port → (gateway_id, sensor_type)
 
-    Port allocation is sequential with wraparound — same as your
-    existing code. Thread-safe within one worker process.
-    """
+def load_ruleset():
+    with open(RULESET_PATH, "w") as f:
+        f.write(ruleset())
+    r = subprocess.run(["nft", "-f", RULESET_PATH], capture_output=True, text=True)
+    if r.returncode != 0:
+        log.critical(f"nft -f failed, refusing to start without kernel NAT:\n{r.stderr}")
+        sys.exit(1)
+    log.info(f"nftables NAT loaded: udp to :{SERVER_PORT} -> snat to {NAT_ADDRESS}, pool "
+             f"{POOL_START}-{POOL_END} ({POOL_END - POOL_START + 1} ports)")
 
-    def __init__(
-        self,
-        pool_start: int = PORT_POOL_START,
-        pool_end:   int = PORT_POOL_END,
-    ):
-        self._pool_start  = pool_start
-        self._pool_end    = pool_end
-        self._next_port   = pool_start
 
-        # Forward table: translation key → nat_port
-        self._forward: dict = {}
-        # Reverse table: nat_port → (gateway_id, sensor_type)
-        self._reverse: dict = {}
+def nat_health():
+    r = subprocess.run(["nft", "list", "table", "ip", TABLE], capture_output=True)
+    return (True, "ok") if r.returncode == 0 else (False, "nftables NAT table missing")
 
-        self._lock        = threading.Lock()
-        self._wraparounds = 0
 
-        log.info(
-            f"NAT table initialized "
-            f"(pool: {pool_start}-{pool_end}, "
-            f"{pool_end - pool_start} ports available)"
-        )
+def snat_packets() -> int:
+    out = subprocess.run(["nft", "list", "counter", "ip", TABLE, "snat_packets"],
+                         capture_output=True, text=True, check=True).stdout
+    return int(out.split("packets")[1].split()[0])
 
-    def translate(self, gateway_id: str, sensor_type: str) -> dict:
-        """
-        Perform SNAT translation.
 
-        Returns translation result:
-          nat_port:         allocated port from pool
-          original_gateway: original gateway_id (pre-NAT)
-          nat_gateway:      translated gateway ID (post-NAT)
-          is_new:           True if new translation, False if existing
-        """
-        key = (gateway_id, sensor_type)
-
-        with self._lock:
-            if key in self._forward:
-                # Existing translation — reuse allocated port
-                nat_port = self._forward[key]
-                return {
-                    "nat_port":         nat_port,
-                    "original_gateway": gateway_id,
-                    "nat_gateway":      f"{NAT_PUBLIC_ID}:{nat_port}",
-                    "is_new":           False,
-                }
-
-            # New translation — allocate next port from pool
-            nat_port          = self._next_port
-            self._next_port  += 1
-
-            if self._next_port > self._pool_end:
-                self._next_port   = self._pool_start
-                self._wraparounds += 1
-                log.warning(
-                    f"NAT port pool exhausted — wrapping around "
-                    f"(wraparound #{self._wraparounds})"
-                )
-
-            self._forward[key]      = nat_port
-            self._reverse[nat_port] = (gateway_id, sensor_type)
-
-            return {
-                "nat_port":         nat_port,
-                "original_gateway": gateway_id,
-                "nat_gateway":      f"{NAT_PUBLIC_ID}:{nat_port}",
-                "is_new":           True,
-            }
-
-    def reverse_lookup(self, nat_port: int) -> Optional[tuple]:
-        """
-        Look up original (gateway_id, sensor_type) from nat_port.
-        Used for return traffic (inbound to IoT network).
-        """
-        with self._lock:
-            return self._reverse.get(nat_port)
-
-    def stats(self) -> dict:
-        with self._lock:
-            return {
-                "active_translations": len(self._forward),
-                "ports_used":          len(self._forward),
-                "ports_available":     self._pool_end - self._pool_start,
-                "next_port":           self._next_port,
-                "wraparounds":         self._wraparounds,
-            }
+def active_mappings() -> list:
+    """Translated source ports of the live NAT flows (from conntrack)."""
+    out = subprocess.run(["conntrack", "-L", "-p", "udp", "--dport", str(SERVER_PORT)],
+                         capture_output=True, text=True).stdout
+    ports = []
+    for line in out.splitlines():
+        # original tuple ... sport=<private> dport=9100 | reply tuple ... dport=<public>
+        f = [t for t in line.split() if t.startswith("dport=")]
+        if len(f) >= 2:
+            ports.append(int(f[1].split("=")[1]))
+    return ports
 
 
 class NATVNF(BaseVNF):
-    """
-    NAT VNF — SFC2 chain, worker-6.
-    Last VNF in SFC2 — produces to Kafka sfc2-egress.
 
-    Performs Source NAT on each message:
-      - Rewrites gateway_id to NAT public ID + allocated port
-      - Preserves original gateway_id for reverse lookup
-      - Updates NAT translation table
-    """
-
-    def __init__(
-        self,
-        vnf_name: str,
-        config:   dict,
-        metrics:  VNFMetrics,
-        mem:      VNFMemoryTracker,
-    ):
+    def __init__(self, vnf_name, config, metrics, mem):
         super().__init__(vnf_name, config, metrics, mem)
+        if metrics.vnf_name.endswith("-w0"):
+            threading.Thread(target=self._export_loop, daemon=True).start()
 
-        self._nat = NATTable(
-            pool_start = config["nat"].get("pool_start", PORT_POOL_START),
-            pool_end   = config["nat"].get("pool_end",   PORT_POOL_END),
-        )
-
-        log.info(f"[{vnf_name}] NAT VNF ready")
+    def _export_loop(self):
+        while True:
+            try:
+                ports = active_mappings()
+                in_pool = [p for p in ports if POOL_START <= p <= POOL_END]
+                self.metrics.nat_translations_active.labels(vnf=self.vnf_name).set(len(ports))
+                self.metrics.nat_port_pool_used.labels(vnf=self.vnf_name).set(len(set(in_pool)))
+            except Exception as e:
+                log.warning(f"NAT state export failed: {e}")
+            time.sleep(POLL_S)
 
     def get_flow_key(self, message: dict) -> tuple:
-        return (
-            message.get("gateway_id", "unknown"),
-            message.get("type",       "unknown"),
-            message.get("sfc_target", "unknown"),
-        )
+        return (message.get("gateway_id", "unknown"), message.get("src_port", 0))
 
     def process(self, message: dict) -> Optional[dict]:
-        """
-        Perform SNAT translation on the message.
-        Rewrites gateway_id to NAT public address.
-        """
-        gateway_id  = message.get("gateway_id", "unknown")
-        sensor_type = message.get("type",        "unknown")
-
-        t_nat = time.time()
-
-        # Perform NAT translation
-        translation = self._nat.translate(
-            gateway_id  = gateway_id,
-            sensor_type = sensor_type,
-        )
-
-        nat_duration = time.time() - t_nat
-
-        # Update NAT-specific metrics
-        self.metrics.nat_translation_duration.labels(
-            vnf=self.vnf_name
-        ).observe(nat_duration)
-
-        nat_stats = self._nat.stats()
-
-        self.metrics.nat_translations_active.labels(
-            vnf=self.vnf_name
-        ).set(nat_stats["active_translations"])
-
-        self.metrics.nat_port_pool_used.labels(
-            vnf=self.vnf_name
-        ).set(nat_stats["ports_used"])
-
-        if translation["is_new"] and nat_stats["wraparounds"] > 0:
-            self.metrics.nat_port_pool_exhausted.labels(
-                vnf=self.vnf_name
-            ).inc()
-
-        # Apply NAT translation to message
-        # Rewrite gateway_id — analogous to rewriting source IP in SNAT
-        message["original_gateway_id"] = gateway_id
-        message["gateway_id"]          = translation["nat_gateway"]
-        message["nat_port"]            = translation["nat_port"]
-        message["nat_public_id"]       = NAT_PUBLIC_ID
-        message["nat_timestamp"]       = time.time()
-        message["egress_ts"]           = time.time()
-
-        # Add SFC chain completion metadata
-        message["sfc2_complete"] = True
-
+        if "src_port" not in message:
+            return None            # no private source to translate (counted as filtered)
+        message["nat_engine"] = "nftables"
+        message["nat_timestamp"] = time.time()
         return message
 
 
 def build_config() -> dict:
     return {
-        "kafka": {
-            "bootstrap_servers": os.environ.get(
-                "KAFKA_BOOTSTRAP_SERVERS",
-                "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092",
-            ),
-        },
+        "kafka": {"bootstrap_servers": ""},
         "transport": {
-            # Middle/exit VNF — receive via UDP from DPI
-            "udp_input":      True,
+            "udp_input": True,
             "udp_input_port": int(os.environ.get("UDP_INPUT_PORT", "9004")),
-            # Exit VNF — produce to Kafka sfc2-egress
-            "kafka_output":       True,
-            "kafka_output_topic": os.environ.get(
-                "OUTPUT_TOPIC", "sfc2-egress"
-            ),
-        },
-        "nat": {
-            "pool_start": int(os.environ.get("NAT_POOL_START", str(PORT_POOL_START))),
-            "pool_end":   int(os.environ.get("NAT_POOL_END",   str(PORT_POOL_END))),
+            "udp_output_host": SERVER_HOST,
+            "udp_output_port": SERVER_PORT,
+            "udp_output_source_port_field": "src_port",
         },
     }
 
 
 if __name__ == "__main__":
-    config   = build_config()
-    vnf_name = os.environ.get("VNF_NAME", "nat")
-    NATVNF.run(vnf_name=vnf_name, config=config)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    if not 1024 <= POOL_START <= POOL_END < 20000:
+        # Device (private) ports start at 20000 (iot_ports.py). Linux NAT keeps a
+        # source port unchanged when it is already inside the pool, so the pool
+        # must be disjoint from them or flows would not be visibly translated.
+        log.critical("NAT pool must lie in 1024-19999, below the device ports")
+        sys.exit(1)
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))   # one socket per device port
+    load_ruleset()
+    add_health_check(nat_health)
+    NATVNF.run(vnf_name=os.environ.get("VNF_NAME", "nat"), config=build_config())

@@ -1,0 +1,93 @@
+# IoT server: end of both service chains, front door of the data platform.
+# Receives UDP from Compression (SFC1) and NAT (SFC2), records end-to-end
+# delay and the source it observes (the NAT's translated port for SFC2),
+# and publishes to Kafka sfc1-egress / sfc2-egress.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ingest
+  labels:
+    app.kubernetes.io/part-of: iot-vnf-platform
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iot-server
+  namespace: ingest
+  labels:
+    app: iot-server
+    app.kubernetes.io/part-of: iot-vnf-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: iot-server
+  template:
+    metadata:
+      labels:
+        app: iot-server
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      # Not a VNF: keep it off the dedicated VNF nodes, on the data-engineering node
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: ["tool-node-1"]
+      containers:
+        - name: iot-server
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/iot-server:latest
+          imagePullPolicy: Always
+          env:
+            - name: SERVER_PORT
+              value: "9100"
+            - name: WORKERS
+              value: "2"
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          ports:
+            - containerPort: 9100
+              protocol: UDP
+              name: udp-input
+            - containerPort: 8000
+              name: metrics-w0
+            - containerPort: 8001
+              name: metrics-w1
+          livenessProbe:
+            tcpSocket:
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "2"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: iot-server-svc
+  namespace: ingest
+  labels:
+    app: iot-server
+    app.kubernetes.io/part-of: iot-vnf-platform
+spec:
+  selector:
+    app: iot-server
+  ports:
+    - name: udp-input
+      protocol: UDP
+      port: 9100
+      targetPort: 9100
+  type: ClusterIP
