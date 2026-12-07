@@ -8,6 +8,8 @@ on:
       - "vnfs/firewall/**"
       - "vnfs/shared/**"
       - "edge/iot-simulator/**"
+      - "vnfs/nat/**"
+      - "server/**"
       - ".github/workflows/firewall-nft-test.yml"
 
 permissions:
@@ -26,7 +28,7 @@ jobs:
 
       - name: Install nftables and VNF dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables conntrack
           python -m pip install -r vnfs/firewall/requirements.txt -r edge/iot-simulator/requirements.txt
           { echo '```'; nft --version; uname -r; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -47,3 +49,9 @@ jobs:
           set -o pipefail
           sudo unshare -n "$(which python)" edge/iot-simulator/tests/test_udp_path.py 2>&1 | grep -v rdkafka | tee sim.log
           { echo '```'; grep -E "kernel drops|wrong-chain|\[|RESULT" sim.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: NAT kernel SNAT -> server (pool ports, conntrack mappings, no fallback)
+        run: |
+          set -o pipefail
+          sudo unshare -n "$(which python)" vnfs/nat/tests/test_nat_kernel.py 2>&1 | grep -v rdkafka | tee nat.log
+          { echo '```'; cat nat.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

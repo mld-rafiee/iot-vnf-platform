@@ -2,6 +2,13 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# nftables: kernel NAT ruleset (main.py exits if it can't load)
+# conntrack: reads the kernel's live NAT mappings for metrics and evidence
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    nftables \
+    conntrack \
+    && rm -rf /var/lib/apt/lists/*
+
 # Copy shared VNF modules
 COPY vnfs/shared/base_vnf.py   .
 COPY vnfs/shared/metrics.py    .

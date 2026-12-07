@@ -233,6 +233,20 @@ def _worker_process(
                   else [udp_input_sock] if udp_input_sock else [])
     udp_input = udp_inputs[0] if len(udp_inputs) == 1 else None
     kernel_ts = transport.get("kernel_rx_timestamp", False)
+    record_src = transport.get("record_source_port", False)
+    # NAT: send each message from the private source port it carries, so the
+    # kernel's SNAT translates one flow per device (conntrack).
+    src_port_field = transport.get("udp_output_source_port_field")
+    src_socks = {}
+
+    def send_from_port(data: bytes, sport: int):
+        sk = src_socks.get(sport)
+        if sk is None:
+            sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sk.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            sk.bind(("0.0.0.0", sport))
+            src_socks[sport] = sk
+        sk.sendto(data, (next_hop["ip"] or udp_output_host, udp_output_port))
 
     # ── UDP output socket (entry/middle VNFs) ──────────────────────────────────
     udp_output     = None
@@ -315,7 +329,7 @@ def _worker_process(
     m_processing_delay = metrics.processing_delay.labels(vnf=_lbl)
     m_packet_delay_variation = metrics.packet_delay_variation.labels(vnf=_lbl)
 
-    def process_one(raw_bytes: bytes, rx_ts: Optional[float] = None):
+    def process_one(raw_bytes: bytes, rx_ts: Optional[float] = None, src_addr=None):
         nonlocal bytes_window, last_delay
 
         try:
@@ -328,6 +342,12 @@ def _worker_process(
             return
 
         msg_size = len(raw_bytes)
+
+        # Entry VNF: keep the device's source port, so the NAT VNF can send
+        # from the same private port (stands in for the device address that a
+        # transparent chain would carry unchanged; see deviations register).
+        if record_src and src_addr is not None:
+            message["src_port"] = src_addr[1]
 
         # ETSI IFA-027: ingress CP metrics
         m_bytes_ingress.inc(msg_size)
@@ -385,6 +405,15 @@ def _worker_process(
                 value=out_bytes,
             )
             kafka_producer.poll(0)
+        elif src_port_field:
+            try:
+                send_from_port(out_bytes, int(result[src_port_field]))
+            except (KeyError, ValueError, OSError) as e:
+                log.error(f"send from source port failed: {e!r}")
+                metrics.messages_dropped.labels(
+                    vnf=f"{vnf_name}-w{worker_id}", reason="send_error"
+                ).inc()
+                return
         elif udp_output:
             batch_send(out_bytes)
 
@@ -476,7 +505,7 @@ def _worker_process(
                 sk = by_fd[fd]
                 while True:
                     try:
-                        data, anc, _, _ = sk.recvmsg(UDP_BUFFER_SIZE, cmsg_space, socket.MSG_DONTWAIT)
+                        data, anc, _, addr = sk.recvmsg(UDP_BUFFER_SIZE, cmsg_space, socket.MSG_DONTWAIT)
                     except (BlockingIOError, InterruptedError):
                         break
                     except Exception as e:
@@ -488,7 +517,7 @@ def _worker_process(
                             sec, nsec = struct.unpack("ll", cdata[:16])
                             rx_ts = sec + nsec / 1e9
                     try:
-                        process_one(data, rx_ts)
+                        process_one(data, rx_ts, addr)
                     except Exception as e:
                         log.error(f"Processing error: {e}")
         ep.close()

@@ -119,6 +119,7 @@ def build_config(chain: str) -> dict:
         "transport": {
             "udp_input_ports": [P.sensor_port(t) for t in P.ALL_SENSOR_TYPES],
             "kernel_rx_timestamp": True,
+            "record_source_port": True,     # NAT sends from this private port
             "udp_output_host": os.environ.get("NEXT_HOP_HOST", "dpi-svc.vnf.svc.cluster.local"),
             "udp_output_port": int(os.environ.get("NEXT_HOP_PORT", "9001")),
         },
