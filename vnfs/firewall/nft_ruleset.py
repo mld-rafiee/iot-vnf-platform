@@ -154,6 +154,9 @@ def compile_ruleset(rules: list, chain: str) -> tuple:
     }}
 }}
 """)
+    # Rate limit: average over 1 s with a burst allowance of one second's worth
+    # of packets (nftables' default burst is only 5 packets, which drops
+    # legitimate traffic that arrives in short bursts).
     # One nft line per rule category, ordered by the category's priority.
     lines = {
         "threat_block":        [f"meta mark @blocked_gw counter name threat_block drop"],
@@ -162,7 +165,7 @@ def compile_ruleset(rules: list, chain: str) -> tuple:
         "time_window":         [f"meta mark . udp dport @shift_allow meta hour {win} counter name shift_allow accept"],
         "time_window_deny":    [f"meta mark . udp dport @shift_deny meta hour != {win} counter name shift_deny drop"],
         "rate_limit":          [f"meta mark . udp dport @rate_limited update @rate_meter {{ meta mark . udp dport "
-                                f"limit rate over {limit}/second }} counter name rate_exceeded drop",
+                                f"limit rate over {limit}/second burst {limit} packets }} counter name rate_exceeded drop",
                                 f"meta mark . udp dport @rate_limited counter name rate_allow accept"],
         "protocol_validation": [f"udp dport @proto_port counter name proto_allow accept"],
         "explicit_allow":      [f"meta mark . udp dport @explicit_allow counter name explicit_allow accept"],

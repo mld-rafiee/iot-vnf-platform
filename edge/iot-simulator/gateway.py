@@ -18,6 +18,7 @@ import json
 import logging
 import multiprocessing
 import random
+import resource
 import socket
 import threading
 import time
@@ -96,6 +97,16 @@ def _producer_worker(
     entry = config["vnf_entry"]                       # chain -> first-VNF host
     hostile_frac = float(config.get("hostile_traffic_fraction", 0.0))
 
+    # One socket per device port needs ~1000+ file descriptors per process;
+    # the container's default soft limit (often 1024) is too low.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    log.info(f"open-file limit raised from {soft} to {hard}")
+
+    # Hostile senders use small fixed port pools, so they never grow the socket count.
+    blocked_ports = [P.device_source_port(g, i) for g in ("gw-41", "gw-42", "gw-43") for i in range(16)]
+    unknown_ports = list(range(10000, 10016))
+
     # One UDP socket per device source port, created on first use.
     # SO_REUSEPORT lets the 4 producer processes bind the same device port.
     socks = {}
@@ -124,10 +135,9 @@ def _producer_worker(
         """One packet the firewall must drop: (source port, chain, kind)."""
         kind = random.choice(("blocked_source", "unknown_source", "wrong_chain"))
         if kind == "blocked_source":
-            gw = random.choice(["gw-41", "gw-42", "gw-43"])
-            return P.device_source_port(gw, random.randrange(P.PORTS_PER_GATEWAY)), msg["sfc_target"], kind
+            return random.choice(blocked_ports), msg["sfc_target"], kind
         if kind == "unknown_source":
-            return random.randrange(10000, P.GATEWAY_PORT_BASE), msg["sfc_target"], kind
+            return random.choice(unknown_ports), msg["sfc_target"], kind
         return sport, ("sfc2" if msg["sfc_target"] == "sfc1" else "sfc1"), kind
     batch_size = config["sensor"]["batch_size"]
     report_interval = config["logging"]["report_interval_seconds"]
@@ -202,8 +212,10 @@ def _producer_worker(
                     sock_for(h_sport).sendto(msg_value, (dst_ip[h_chain], dport))
                     hostile_sent[kind] += 1
                     batch_bytes += len(msg_value)
-                except (KeyError, OSError):
+                except (KeyError, OSError) as e:
                     udp_errors += 1
+                    if udp_errors % 10000 == 1:
+                        log.error(f"UDP send error ({udp_errors} so far): {e!r}")
 
         producer.poll(0)
 
