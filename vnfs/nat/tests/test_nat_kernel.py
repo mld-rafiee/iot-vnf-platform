@@ -115,7 +115,7 @@ def main():
 
     # Phase B: the real server receives everything (no Kafka here; it only queues)
     srv = subprocess.Popen([sys.executable, f"{ROOT}/server/main.py"],
-                           env=dict(ENV, WORKERS="1", METRICS_PORT="8100", KAFKA_BOOTSTRAP_SERVERS="127.0.0.1:1"),
+                           env=dict(ENV, WORKERS="1", METRICS_PORT="8100", KAFKA_BOOTSTRAP_SERVERS="127.0.0.1:1", AES_KEY_HEX="00" * 32),
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(3)
     sent = send_all(1)

@@ -51,6 +51,12 @@ spec:
               value: "2"
             - name: KAFKA_BOOTSTRAP_SERVERS
               value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
+            # Same key as the Encryption VNF (secret copied into this namespace)
+            - name: AES_KEY_HEX
+              valueFrom:
+                secretKeyRef:
+                  name: enc-key
+                  key: AES_KEY_HEX
             - name: PYTHONUNBUFFERED
               value: "1"
           ports:

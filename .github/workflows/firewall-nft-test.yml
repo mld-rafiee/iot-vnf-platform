@@ -10,6 +10,8 @@ on:
       - "edge/iot-simulator/**"
       - "vnfs/nat/**"
       - "server/**"
+      - "vnfs/encryption/**"
+      - "vnfs/compression/**"
       - ".github/workflows/firewall-nft-test.yml"
 
 permissions:
@@ -29,7 +31,8 @@ jobs:
       - name: Install nftables and VNF dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends nftables conntrack
-          python -m pip install -r vnfs/firewall/requirements.txt -r edge/iot-simulator/requirements.txt
+          python -m pip install -r vnfs/firewall/requirements.txt -r edge/iot-simulator/requirements.txt \
+            -r server/requirements.txt -r vnfs/encryption/requirements.txt -r vnfs/compression/requirements.txt
           { echo '```'; nft --version; uname -r; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ruleset matches the reference engine (both chains, shift open and closed)
@@ -55,3 +58,9 @@ jobs:
           set -o pipefail
           sudo unshare -n "$(which python)" vnfs/nat/tests/test_nat_kernel.py 2>&1 | grep -v rdkafka | tee nat.log
           { echo '```'; cat nat.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: SFC1 end - Encryption -> Compression -> server decodes to plaintext
+        run: |
+          set -o pipefail
+          sudo unshare -n "$(which python)" server/tests/test_server.py 2>&1 | grep -v rdkafka | tee srv.log
+          { echo '```'; cat srv.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

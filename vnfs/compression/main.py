@@ -2,13 +2,13 @@
 Compression VNF — Brotli payload compression.
 
 Position in SFC1 (last VNF):
-  Encryption → [Compression on worker-5] → Kafka(sfc1-egress)
+  Encryption → [Compression on worker-5] → IoT server → Kafka(sfc1-egress)
 
 Functionality:
   - Receives JSON messages via UDP from Encryption VNF
   - Compresses the encrypted payload using Brotli
   - Base64-encodes the compressed bytes for JSON serialization
-  - Produces the final processed message to Kafka sfc1-egress topic
+  - Sends the final message over UDP to the IoT server (which publishes to Kafka sfc1-egress)
 
 Why Brotli:
   - Developed by Google, designed for network data compression
@@ -234,14 +234,13 @@ def build_config() -> dict:
             ),
         },
         "transport": {
-            # Middle/exit VNF — receive via UDP from Encryption
+            # Receive via UDP from Encryption
             "udp_input":      True,
             "udp_input_port": int(os.environ.get("UDP_INPUT_PORT", "9003")),
-            # Exit VNF — produce to Kafka sfc1-egress
-            "kafka_output":       True,
-            "kafka_output_topic": os.environ.get(
-                "OUTPUT_TOPIC", "sfc1-egress"
-            ),
+            # Last VNF of SFC1: send to the IoT server, which decompresses,
+            # decrypts and publishes to Kafka sfc1-egress
+            "udp_output_host": os.environ.get("SERVER_HOST", "iot-server-svc.ingest.svc.cluster.local"),
+            "udp_output_port": int(os.environ.get("SERVER_PORT", "9100")),
         },
         "compression": {
             "brotli_quality": int(os.environ.get("BROTLI_QUALITY", "4")),

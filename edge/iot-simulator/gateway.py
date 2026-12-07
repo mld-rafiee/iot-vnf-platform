@@ -190,6 +190,7 @@ def _producer_worker(
             last_resolve = time.time()
 
         for sport, msg in batch:
+            msg["tx_ts"] = time.time()   # leaves the gateway now (after queueing)
             msg_value = json.dumps(msg).encode("utf-8")
             msg_key = msg["sensor_id"].encode("utf-8")
             batch_bytes += len(msg_value)
