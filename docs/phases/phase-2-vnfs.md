@@ -38,9 +38,7 @@ In a mobile network, traffic from devices leaves the core network through the
 (firewalls, DPI, NAT) and steer each subscriber's traffic through an ordered
 list of them. That ordered list is a **service function chain**.
 
-Devices send packets; nothing in the network path is a message broker. Kafka
-belongs *behind* the receiving server, where it buffers, fans out and replays
-data for the platform. This testbed follows that layout:
+The testbed follows that layout, with Kafka behind the receiving server:
 
 ```text
 devices ──UDP──► VNF chain (N6-LAN) ──► server ──► Kafka ──► Flink, MinIO, ClickHouse
@@ -81,8 +79,19 @@ gateways run in one pod with one IP, so identity is carried in the UDP ports
 | Compression | worker-5 | Brotli (quality 2) | Compresses, sends to the server |
 | NAT | worker-6 | nftables SNAT + conntrack | Sends from the device's private port; the kernel translates |
 
-All VNFs share `vnfs/shared/base_vnf.py`: four worker processes, UDP in and out,
-per-hop timestamps, a health endpoint and Prometheus metrics (ETSI IFA-027 style).
+All VNFs share `vnfs/shared/base_vnf.py`: UDP in and out, per-hop timestamps, a
+health endpoint and Prometheus metrics (ETSI IFA-027 style). Each VNF runs 4
+Python worker processes (`NUM_WORKERS` in `base_vnf.py`); the CPU each VNF may
+use is set by its Kubernetes limit:
+
+| VNF | CPU request / limit |
+|-----|--------------------:|
+| Firewall-1 | 0.5 / 1.8 |
+| Firewall-2 | 0.5 / 0.9 |
+| DPI (forwarder + Snort) | 0.6 / 1.8 |
+| Encryption | 0.5 / 3.8 |
+| Compression | 0.5 / 3.8 |
+| NAT | 0.5 / 0.9 |
 
 ### Firewall: nftables
 
