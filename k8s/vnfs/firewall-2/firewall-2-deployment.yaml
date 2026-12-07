@@ -43,24 +43,52 @@ spec:
               value: "firewall-2"
             - name: SFC_CHAIN
               value: "sfc2"
-            - name: KAFKA_BOOTSTRAP_SERVERS
-              value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"
             - name: NEXT_HOP_HOST
               value: "dpi-svc.vnf.svc.cluster.local"
             - name: NEXT_HOP_PORT
               value: "9001"
-            - name: RULES_PATH
-              value: "/app/config/rules.json"
+            # nftables policy size (small=500, medium=1500, large=10000 rules)
+            - name: FW_PROFILE
+              value: "medium"
+            # Shift-hour rules (nftables meta hour) use the site's local time
+            - name: TZ
+              value: "Europe/Oslo"
             - name: PYTHONUNBUFFERED
               value: "1"
 
           securityContext:
             capabilities:
               add:
-                - NET_ADMIN
-                - NET_RAW
+                - NET_ADMIN   # load the nftables ruleset in the pod's network namespace
 
           ports:
+            - containerPort: 5001
+              protocol: UDP
+              name: iot-temperatu
+            - containerPort: 5002
+              protocol: UDP
+              name: iot-humidity
+            - containerPort: 5003
+              protocol: UDP
+              name: iot-co2
+            - containerPort: 5004
+              protocol: UDP
+              name: iot-vibration
+            - containerPort: 5005
+              protocol: UDP
+              name: iot-pressure
+            - containerPort: 5006
+              protocol: UDP
+              name: iot-power-con
+            - containerPort: 5007
+              protocol: UDP
+              name: iot-packet-lo
+            - containerPort: 5008
+              protocol: UDP
+              name: iot-latency
+            - containerPort: 5009
+              protocol: UDP
+              name: iot-throughpu
             - containerPort: 8000
               name: metrics-w0
             - containerPort: 8001
@@ -94,3 +122,56 @@ spec:
             limits:
               cpu: "900m"
               memory: "512Mi"
+---
+# Service — the address IoT devices send to (one UDP port per sensor type,
+# vnfs/shared/iot_ports.py). ClusterIP DNAT changes only the destination,
+# so the device's source port (its identity for nftables) is preserved.
+apiVersion: v1
+kind: Service
+metadata:
+  name: firewall-2-svc
+  namespace: vnf
+  labels:
+    app: firewall-2
+    app.kubernetes.io/part-of: iot-vnf-platform
+spec:
+  selector:
+    app: firewall-2
+  ports:
+    - name: iot-temperatu
+      protocol: UDP
+      port: 5001
+      targetPort: 5001
+    - name: iot-humidity
+      protocol: UDP
+      port: 5002
+      targetPort: 5002
+    - name: iot-co2
+      protocol: UDP
+      port: 5003
+      targetPort: 5003
+    - name: iot-vibration
+      protocol: UDP
+      port: 5004
+      targetPort: 5004
+    - name: iot-pressure
+      protocol: UDP
+      port: 5005
+      targetPort: 5005
+    - name: iot-power-con
+      protocol: UDP
+      port: 5006
+      targetPort: 5006
+    - name: iot-packet-lo
+      protocol: UDP
+      port: 5007
+      targetPort: 5007
+    - name: iot-latency
+      protocol: UDP
+      port: 5008
+      targetPort: 5008
+    - name: iot-throughpu
+      protocol: UDP
+      port: 5009
+      targetPort: 5009
+  type: ClusterIP

@@ -37,6 +37,7 @@ import struct
 import threading
 import time
 import encodings.idna   # pre-import the lazily loaded hostname codec before any fork
+import select
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Optional
@@ -128,7 +129,10 @@ def _run_health_server(port: int):
 
 # ── Worker process entry point ─────────────────────────────────────────────────
 
-def make_shared_udp_socket(port: int) -> socket.socket:
+SO_TIMESTAMPNS = getattr(socket, "SO_TIMESTAMPNS", 35)   # Linux value
+
+
+def make_shared_udp_socket(port: int, kernel_rx_timestamp: bool = False) -> socket.socket:
     """
     ONE UDP socket shared by all worker processes (created before the fork).
 
@@ -152,6 +156,11 @@ def make_shared_udp_socket(port: int) -> socket.socket:
         log.warning(f"Could not enlarge UDP receive buffer: {e}")
     s.bind(("0.0.0.0", port))
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, struct.pack("ll", 1, 0))
+    if kernel_rx_timestamp:
+        # The kernel stamps each datagram when the NIC path receives it, BEFORE
+        # netfilter. recv time -> send time then includes nftables evaluation
+        # and socket queueing, not only the Python handling.
+        s.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 1)
     log.info(
         f"UDP input 0.0.0.0:{port} shared by all workers "
         f"(receive buffer {s.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)} bytes)"
@@ -165,7 +174,7 @@ def _worker_process(
     config:     dict,
     vnf_class,          # the concrete VNF subclass
     stop_event: multiprocessing.Event,
-    udp_input_sock=None,   # shared UDP socket (middle/exit VNFs)
+    udp_input_sock=None,   # shared UDP socket(s) (middle/exit VNFs): one socket or a list
     heartbeat=None,        # shared array: each worker writes its last-alive time
 ):
     """
@@ -220,7 +229,10 @@ def _worker_process(
 
     # ── UDP input socket (middle/exit VNFs) ────────────────────────────────────
     # Shared socket created by the parent before the fork (see make_shared_udp_socket)
-    udp_input = udp_input_sock
+    udp_inputs = (udp_input_sock if isinstance(udp_input_sock, list)
+                  else [udp_input_sock] if udp_input_sock else [])
+    udp_input = udp_inputs[0] if len(udp_inputs) == 1 else None
+    kernel_ts = transport.get("kernel_rx_timestamp", False)
 
     # ── UDP output socket (entry/middle VNFs) ──────────────────────────────────
     udp_output     = None
@@ -303,7 +315,7 @@ def _worker_process(
     m_processing_delay = metrics.processing_delay.labels(vnf=_lbl)
     m_packet_delay_variation = metrics.packet_delay_variation.labels(vnf=_lbl)
 
-    def process_one(raw_bytes: bytes):
+    def process_one(raw_bytes: bytes, rx_ts: Optional[float] = None):
         nonlocal bytes_window, last_delay
 
         try:
@@ -329,7 +341,7 @@ def _worker_process(
         # Records when this VNF received the message
         if "sfc_hops" not in message:
             message["sfc_hops"] = []
-        hop_recv_time = time.time()
+        hop_recv_time = rx_ts if rx_ts is not None else time.time()
         message["sfc_hops"].append({
             "vnf":      vnf_name,
             "recv_ts":  hop_recv_time,
@@ -447,6 +459,40 @@ def _worker_process(
             process_one(msg.value())
         kafka_consumer.close()
 
+    elif len(udp_inputs) > 1 or (udp_inputs and kernel_ts):
+        # Several input ports and/or kernel receive timestamps (firewall).
+        # Each worker has its own epoll; EPOLLEXCLUSIVE makes the kernel wake
+        # one waiting worker per event (no thundering herd on shared sockets).
+        ep = select.epoll()
+        by_fd = {}
+        for sk in udp_inputs:
+            ep.register(sk.fileno(), select.EPOLLIN | getattr(select, "EPOLLEXCLUSIVE", 1 << 28))
+            by_fd[sk.fileno()] = sk
+        cmsg_space = socket.CMSG_SPACE(16) if kernel_ts else 0
+        while not stop_event.is_set():
+            if heartbeat is not None:
+                heartbeat[worker_id] = time.time()
+            for fd, _ in ep.poll(1.0):
+                sk = by_fd[fd]
+                while True:
+                    try:
+                        data, anc, _, _ = sk.recvmsg(UDP_BUFFER_SIZE, cmsg_space, socket.MSG_DONTWAIT)
+                    except (BlockingIOError, InterruptedError):
+                        break
+                    except Exception as e:
+                        log.error(f"UDP receive error: {e}")
+                        break
+                    rx_ts = None
+                    for lvl, typ, cdata in anc:
+                        if lvl == socket.SOL_SOCKET and typ == SO_TIMESTAMPNS:
+                            sec, nsec = struct.unpack("ll", cdata[:16])
+                            rx_ts = sec + nsec / 1e9
+                    try:
+                        process_one(data, rx_ts)
+                    except Exception as e:
+                        log.error(f"Processing error: {e}")
+        ep.close()
+
     elif udp_input:
         # Middle/exit VNF — receive UDP
         while not stop_event.is_set():
@@ -524,8 +570,13 @@ class BaseVNF(abc.ABC):
         stop_event = multiprocessing.Event()
 
         udp_input_sock = None
-        if config["transport"].get("udp_input"):
-            udp_input_sock = make_shared_udp_socket(config["transport"]["udp_input_port"])
+        tr = config["transport"]
+        if tr.get("udp_input_ports"):
+            udp_input_sock = [make_shared_udp_socket(p, tr.get("kernel_rx_timestamp", False))
+                              for p in tr["udp_input_ports"]]
+        elif tr.get("udp_input"):
+            udp_input_sock = make_shared_udp_socket(tr["udp_input_port"],
+                                                    tr.get("kernel_rx_timestamp", False))
 
         # Handle SIGTERM gracefully (Kubernetes sends this on pod shutdown)
         def _handle_signal(sig, frame):
