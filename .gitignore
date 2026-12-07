@@ -32,3 +32,6 @@ dbt/logs/
 edge/iot-simulator/config/node_950_C.csv
 
 docs/phases/private
+# Private notes (debugging history, not published)
+docs/phases/private/
+check.py

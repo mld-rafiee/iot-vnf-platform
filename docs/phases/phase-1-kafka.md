@@ -14,10 +14,10 @@
 | Topic | Partitions | Retention | Purpose |
 |-------|-----------|-----------|---------|
 | `iot-raw` | 3 | 7 days | Raw sensor data → data lake |
-| `sfc1-ingress` | 3 | 7 days | Data entering SFC1 (FW1→DPI→ENC→COMP) |
-| `sfc1-egress` | 3 | 7 days | Data exiting SFC1 |
-| `sfc2-ingress` | 3 | 7 days | Data entering SFC2 (FW2→DPI→NAT) |
-| `sfc2-egress` | 3 | 7 days | Data exiting SFC2 |
+| ~~`sfc1-ingress`~~ | — | — | Removed in Phase 2: devices now send UDP straight to Firewall-1 |
+| `sfc1-egress` | 3 | 7 days | Decoded SFC1 readings, published by the IoT server (Phase 2) |
+| ~~`sfc2-ingress`~~ | — | — | Removed in Phase 2: devices now send UDP straight to Firewall-2 |
+| `sfc2-egress` | 3 | 7 days | SFC2 readings, published by the IoT server (Phase 2) |
 
 ### Kafka UI
 - Access: `kubectl port-forward svc/kafka-ui -n kafka 8081:8080`
@@ -35,7 +35,7 @@ edge-node
 ├── gateway.py — one gateway process per active gateway
 │ ├── N device threads (environmental, industrial, network sensors)
 │ ├── Shared multiprocessing.Queue
-│ └── 4 producer processes → confluent-kafka → Kafka
+│ └── 4 producer processes → UDP to the firewalls (Phase 2) + copy to Kafka iot-raw
 └── nne.py — NNE 4G/5G bandwidth shaper
 
 
