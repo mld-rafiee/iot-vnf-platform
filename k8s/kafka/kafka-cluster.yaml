@@ -11,8 +11,14 @@ spec:
   roles:
     - controller
     - broker
+  # Persistent storage on the Cinder volume mounted at /mnt/kafka on edge-node
+  # (k8s/storage/local-volumes.yaml). Strimzi cannot change a node pool's
+  # storage in place: switching from ephemeral needs the pool recreated.
   storage:
-    type: ephemeral
+    type: persistent-claim
+    size: 18Gi
+    class: local-storage
+    deleteClaim: false
   template:
     pod:
       affinity:
