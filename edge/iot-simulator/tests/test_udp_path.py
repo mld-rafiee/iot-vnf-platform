@@ -80,8 +80,8 @@ def main():
     q = multiprocessing.Queue()
     sent = 0
     for d in devices:
-        for _ in range(SECONDS):
-            q.put((d.source_port, d.generate())); sent += 1
+        chunk = [(d.source_port, d.generate()) for _ in range(SECONDS)]   # queue items are chunks
+        q.put(chunk); sent += len(chunk)
     stop = multiprocessing.Event()
     prod = multiprocessing.Process(target=G._producer_worker, args=(0, q, config, stop))
     prod.start()
