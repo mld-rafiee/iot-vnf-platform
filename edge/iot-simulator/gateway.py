@@ -24,6 +24,7 @@ import heapq
 import json
 import logging
 import multiprocessing
+import os
 import random
 import resource
 import socket
@@ -209,9 +210,23 @@ def _producer_worker(
         "linger.ms": 50,
         "batch.size": 131072,
         "compression.type": "lz4",
-        "queue.buffering.max.messages": 500000,
-        "queue.buffering.max.kbytes": 524288,
+        # Bounded local buffer, like a real gateway's store-and-forward queue.
+        # Measured with Kafka unreachable (204-byte readings): 500,000 messages
+        # took ~220 MB per producer; 4 producers plus the gateway queue went
+        # over the pod's 1.5 GiB limit and the kernel killed the gateway on
+        # 2026-12-10. 100,000 messages take ~50 MB, so ~200 MB for all four.
+        # When the buffer is full, readings are dropped and counted.
+        "queue.buffering.max.messages": 100000,
+        "queue.buffering.max.kbytes": 32768,
     })
+
+    # Readings Kafka did not get: buffer full (dropped here) or delivery
+    # failed later (for example timed out while Kafka was unreachable).
+    kafka_lost = collections.Counter()
+
+    def on_delivery(err, _msg):
+        if err is not None:
+            kafka_lost["delivery_failed"] += 1
 
     total_bytes = 0
     udp_errors = 0
@@ -253,9 +268,14 @@ def _producer_worker(
                 if udp_errors % 10000 == 1:
                     log.error(f"UDP send error ({udp_errors} so far): {e!r}")
             try:
-                producer.produce(topics["raw"], key=msg_key, value=msg_value)
+                producer.produce(topics["raw"], key=msg_key, value=msg_value,
+                                 on_delivery=on_delivery)
+            except BufferError:
+                kafka_lost["buffer_full"] += 1
             except Exception as e:
-                log.error(f"Kafka error: {e}")
+                kafka_lost["other"] += 1
+                if kafka_lost["other"] % 10000 == 1:
+                    log.error(f"Kafka error ({kafka_lost['other']} so far): {e!r}")
 
             if hostile_frac and random.random() < hostile_frac:
                 h_sport, h_chain, kind = hostile_packet(sport, msg)
@@ -293,7 +313,8 @@ def _producer_worker(
                 f"TX rate: {rate_mbps:.2f} Mbps | "
                 f"NNE target: {nne_mbps:.2f} Mbps | "
                 f"Queue: ~{queue.qsize() * _CHUNK} | "
-                f"hostile sent: {dict(hostile_sent)} | UDP errors: {udp_errors}"
+                f"hostile sent: {dict(hostile_sent)} | UDP errors: {udp_errors} | "
+                f"Kafka lost: {dict(kafka_lost)}"
             )
             total_bytes = 0
             last_report = now
@@ -302,6 +323,26 @@ def _producer_worker(
 
 
 class Gateway:
+
+    def _exit_if_broken(self, scheduler, producers):
+        """Exit the gateway if its scheduler thread or a producer process died.
+
+        A dead producer stops a quarter of the traffic; a dead scheduler stops
+        all of it. Either way the gateway exits; main.py sees that and exits
+        too, so Kubernetes restarts the pod. The producers are killed first:
+        they are non-daemon children, and exiting while they run would block.
+        """
+        dead = [p for p in producers if not p.is_alive()]
+        if scheduler.is_alive() and not dead:
+            return
+        for p in dead:
+            log.error(f"[{self.gateway_id}] Producer PID {p.pid} exited with code {p.exitcode}")
+        if not scheduler.is_alive():
+            log.error(f"[{self.gateway_id}] Device scheduler thread stopped")
+        for p in producers:
+            if p.is_alive():
+                p.kill()
+        os._exit(1)
 
     def __init__(self, gateway_id: str, num_devices: int, config: dict):
         self.gateway_id = gateway_id
@@ -337,11 +378,12 @@ class Gateway:
         )
         thread_stop = threading.Event()
         stats = collections.Counter()
-        threading.Thread(
+        scheduler = threading.Thread(
             target=_device_scheduler,
             args=(devices, queue, thread_stop, stats),
             daemon=True,
-        ).start()
+        )
+        scheduler.start()
 
         expected = sum(d.rate for d in devices)
         log.info(f"[{self.gateway_id}] All {len(devices)} devices started "
@@ -363,6 +405,7 @@ class Gateway:
                     f"{d['late_skipped']:,.0f}/s skipped late"
                 )
                 last, prev = now, cur
+                self._exit_if_broken(scheduler, producers)
         except KeyboardInterrupt:
             log.info(f"[{self.gateway_id}] Stopping...")
             thread_stop.set()

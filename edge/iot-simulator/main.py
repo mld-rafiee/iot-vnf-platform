@@ -33,6 +33,8 @@ import yaml
 from gateway import Gateway
 from scheduler import get_current_scale
 
+_HEALTH_CHECK_SECONDS = 5
+
 
 def setup_logging(level: str):
     logging.basicConfig(
@@ -138,7 +140,24 @@ def main():
 
             current_scenario = scenario_name
 
-        time.sleep(cycle_duration)
+        # Wait for the next scale check, but look at the gateways every few
+        # seconds. A gateway that dies (for example killed by the kernel when
+        # the pod runs out of memory) would otherwise leave the pod "Running"
+        # while sending nothing. Exit instead, so Kubernetes restarts the pod
+        # and the restart shows in "kubectl get pods".
+        deadline = time.time() + cycle_duration
+        while time.time() < deadline:
+            time.sleep(_HEALTH_CHECK_SECONDS)
+            dead = [p for p in active_processes if not p.is_alive()]
+            if dead:
+                for p in dead:
+                    # exitcode < 0 means killed by that signal (-9 = SIGKILL,
+                    # which is what the out-of-memory killer sends).
+                    log.error(f"Gateway process PID {p.pid} exited with code "
+                              f"{p.exitcode}; stopping the simulator so the pod restarts")
+                for p in active_processes:
+                    stop_gateway(p)
+                sys.exit(1)
 
 
 if __name__ == "__main__":
