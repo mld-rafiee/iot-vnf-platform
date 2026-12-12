@@ -53,6 +53,13 @@ jobs:
           sudo unshare -n "$(which python)" edge/iot-simulator/tests/test_udp_path.py 2>&1 | grep -v rdkafka | tee sim.log
           { echo '```'; grep -E "kernel drops|wrong-chain|\[|RESULT" sim.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Simulator exits when a gateway or producer dies (so the pod restarts)
+        run: |
+          set -o pipefail
+          python -m pip install pytest
+          python -m pytest -v edge/iot-simulator/tests/test_supervision.py 2>&1 | tee sup.log
+          { echo '```'; grep -E "PASSED|FAILED|passed|failed" sup.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: NAT kernel SNAT -> server (pool ports, conntrack mappings, no fallback)
         run: |
           set -o pipefail
