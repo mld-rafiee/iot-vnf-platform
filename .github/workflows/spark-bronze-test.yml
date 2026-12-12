@@ -1,0 +1,93 @@
+name: spark-bronze-test
+
+# Builds the Spark + Delta image, runs the bronze job against a real Kafka broker,
+# checks every record lands exactly once (also after a restart), then pushes the image.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "pipeline/spark/**"
+      - ".github/workflows/spark-bronze-test.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  IMAGE: ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse
+
+jobs:
+  integration:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the Spark + Delta image (jars resolved from Maven Central here)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: pipeline/spark/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: spark-lakehouse:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start a one-node Kafka (KRaft) and create the topics
+        run: |
+          docker network create lake
+          docker run -d --name kafka --network lake \
+            -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
+            -e KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093 \
+            -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092 \
+            -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+            -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT \
+            -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093 \
+            -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 \
+            apache/kafka:4.1.0
+          for i in $(seq 1 30); do docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list && break; sleep 2; done
+          for t in sfc1-egress sfc2-egress; do
+            docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --topic $t --partitions 3
+          done
+
+      - name: Produce 2 x 5000 messages
+        run: |
+          produce() {  # $1 topic, $2 first id, $3 last id
+            seq $2 $3 | awk -v t=$1 '{printf "{\"seq\":%d,\"chain\":\"%s\"}\n",$1,t}' |
+              docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic $1
+          }
+          produce sfc1-egress 1 5000
+          produce sfc2-egress 1 5000
+
+      - name: Run the bronze job once (reads everything, then stops)
+        run: |
+          mkdir -m 777 lake
+          run_job() {
+            docker run --rm --network lake -v "$PWD/lake:/data" \
+              -e KAFKA_BOOTSTRAP=kafka:9092 -e STARTING_OFFSETS=earliest -e TRIGGER=once \
+              spark-lakehouse:test /opt/spark/bin/spark-submit /opt/jobs/bronze_ingest.py
+          }
+          run_job
+          echo "--- restart with no new data: must add nothing"
+          run_job
+
+      - name: Check every record is in bronze exactly once
+        run: |
+          docker run --rm -v "$PWD/lake:/data" -v "$PWD/pipeline/spark/tests:/tests:ro" \
+            spark-lakehouse:test /opt/spark/bin/spark-submit /tests/check_bronze.py 10000 | tee check.log
+          { echo '### Bronze check'; echo '```'; cat check.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push the image
+        if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/phase/')
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag spark-lakehouse:test $IMAGE:latest
+          docker tag spark-lakehouse:test $IMAGE:${GITHUB_SHA::7}
+          docker push $IMAGE:latest
+          docker push $IMAGE:${GITHUB_SHA::7}
