@@ -1,5 +1,7 @@
-# Bronze ingest: Spark Structured Streaming (local mode, one pod) reads the chain
-# egress topics from Kafka and appends them to a Delta table on tool-node-1.
+# Lakehouse ingest: Spark Structured Streaming (local mode, one pod) reads the chain
+# egress topics from Kafka and writes three Delta tables on tool-node-1:
+#   bronze/kafka_events_sample (1:100 raw records), gold/chain_delay_1s and
+#   gold/vnf_hop_1s (every message, per second). See pipeline/spark/jobs/lakehouse_ingest.py.
 #
 # Real-world equivalent: the same job on a Spark cluster or Databricks, writing to
 # object storage (S3 / ADLS). Here: one driver with 2 local cores and a local
@@ -27,18 +29,18 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: bronze-ingest
+  name: lakehouse-ingest
   namespace: lakehouse
-  labels: {app: bronze-ingest}
+  labels: {app: lakehouse-ingest}
 spec:
-  replicas: 0
+  replicas: 1
   strategy:
     type: Recreate          # never two writers on the same checkpoint
   selector:
-    matchLabels: {app: bronze-ingest}
+    matchLabels: {app: lakehouse-ingest}
   template:
     metadata:
-      labels: {app: bronze-ingest}
+      labels: {app: lakehouse-ingest}
     spec:
       securityContext:
         runAsUser: 185      # the "spark" user of the official image
@@ -48,12 +50,15 @@ spec:
           image: ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse:latest
           imagePullPolicy: Always
           command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1536m",
-                    "/opt/jobs/bronze_ingest.py"]
+                    "/opt/jobs/lakehouse_ingest.py"]
           env:
             - {name: KAFKA_BOOTSTRAP, value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"}
             - {name: KAFKA_TOPICS, value: "sfc1-egress,sfc2-egress"}
             - {name: STARTING_OFFSETS, value: "latest"}
             - {name: TRIGGER, value: "30 seconds"}
+            - {name: MAX_OFFSETS_PER_TRIGGER, value: "1000000"}
+            - {name: SAMPLE_RATE, value: "100"}
+            - {name: WATERMARK, value: "30 seconds"}
             - {name: SPARK_MASTER, value: "local[2]"}
             - {name: LAKEHOUSE_PATH, value: "/data/lakehouse"}
           resources:
