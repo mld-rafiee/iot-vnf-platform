@@ -1,8 +1,8 @@
 # Local persistent volumes on the Cinder volumes mounted on three nodes.
 #
 #   node         mount             used by      size
-#   tool-node-1  /mnt/clickhouse   ClickHouse   20 GB
-#   master       /mnt/minio        MinIO        30 GB
+#   tool-node-1  /mnt/lakehouse    Spark/Delta  20 GB
+#   master       /mnt/minio        (unused; becomes the archive later)  30 GB
 #   edge-node    /mnt/kafka        Kafka        20 GB
 #
 # A local PV is bound to one node (nodeAffinity), so the pod that claims it is
@@ -22,10 +22,10 @@ reclaimPolicy: Retain
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: pv-clickhouse
+  name: pv-lakehouse
   labels:
     app.kubernetes.io/part-of: iot-vnf-platform
-    volume: clickhouse
+    volume: lakehouse
 spec:
   capacity:
     storage: 18Gi
@@ -33,7 +33,7 @@ spec:
   persistentVolumeReclaimPolicy: Retain
   storageClassName: local-storage
   local:
-    path: /mnt/clickhouse
+    path: /mnt/lakehouse
   nodeAffinity:
     required:
       nodeSelectorTerms:

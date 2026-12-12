@@ -1,0 +1,66 @@
+# Bronze ingest: Spark Structured Streaming (local mode, one pod) reads the chain
+# egress topics from Kafka and appends them to a Delta table on tool-node-1.
+#
+# Real-world equivalent: the same job on a Spark cluster or Databricks, writing to
+# object storage (S3 / ADLS). Here: one driver with 2 local cores and a local
+# disk. The table format, checkpointing and exactly-once behaviour are the same.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lakehouse
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lakehouse-data
+  namespace: lakehouse
+spec:
+  storageClassName: local-storage
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 18Gi
+  selector:
+    matchLabels:
+      volume: lakehouse
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bronze-ingest
+  namespace: lakehouse
+  labels: {app: bronze-ingest}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # never two writers on the same checkpoint
+  selector:
+    matchLabels: {app: bronze-ingest}
+  template:
+    metadata:
+      labels: {app: bronze-ingest}
+    spec:
+      securityContext:
+        runAsUser: 185      # the "spark" user of the official image
+        runAsGroup: 185
+      containers:
+        - name: spark
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse:latest
+          imagePullPolicy: Always
+          command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1536m",
+                    "/opt/jobs/bronze_ingest.py"]
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"}
+            - {name: KAFKA_TOPICS, value: "sfc1-egress,sfc2-egress"}
+            - {name: STARTING_OFFSETS, value: "latest"}
+            - {name: TRIGGER, value: "30 seconds"}
+            - {name: SPARK_MASTER, value: "local[2]"}
+            - {name: LAKEHOUSE_PATH, value: "/data/lakehouse"}
+          resources:
+            requests: {cpu: "1", memory: 2Gi}
+            limits: {cpu: "2", memory: 3Gi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: lakehouse-data}
