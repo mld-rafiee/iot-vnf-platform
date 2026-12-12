@@ -31,7 +31,7 @@ metadata:
   namespace: lakehouse
   labels: {app: bronze-ingest}
 spec:
-  replicas: 1
+  replicas: 0
   strategy:
     type: Recreate          # never two writers on the same checkpoint
   selector:
