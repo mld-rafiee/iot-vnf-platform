@@ -1,13 +1,14 @@
-name: spark-bronze-test
+name: spark-lakehouse-test
 
-# Builds the Spark + Delta image, runs the bronze job against a real Kafka broker,
-# checks every record lands exactly once (also after a restart), then pushes the image.
+# Unit-tests the transformations, builds the Spark + Delta image, runs the lakehouse job
+# against a real Kafka broker (twice: the second run is a restart), checks the three
+# Delta tables against the same Kafka data, then pushes the image.
 on:
   workflow_dispatch:
   push:
     paths:
       - "pipeline/spark/**"
-      - ".github/workflows/spark-bronze-test.yml"
+      - ".github/workflows/spark-lakehouse-test.yml"
 
 permissions:
   contents: read
@@ -26,6 +27,17 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unit tests of the transformations (PySpark, no Kafka, no Delta)
+        run: |
+          set -o pipefail
+          python -m pip install "pyspark==4.1.1" pytest
+          python -m pytest -v pipeline/spark/tests/test_transforms.py 2>&1 | tee unit.log
+          { echo '### Unit tests'; echo '```'; grep -E "PASSED|FAILED|passed|failed" unit.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: docker/setup-buildx-action@v3
 
       - name: Build the Spark + Delta image (jars resolved from Maven Central here)
@@ -56,32 +68,32 @@ jobs:
             docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --topic $t --partitions 3
           done
 
-      - name: Produce 2 x 5000 messages
+      - name: Produce 2 x 10000 egress-shaped messages
         run: |
-          produce() {  # $1 topic, $2 first id, $3 last id
-            seq $2 $3 | awk -v t=$1 '{printf "{\"seq\":%d,\"chain\":\"%s\"}\n",$1,t}' |
-              docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic $1
-          }
-          produce sfc1-egress 1 5000
-          produce sfc2-egress 1 5000
+          for c in sfc1 sfc2; do
+            python pipeline/spark/tests/make_messages.py $c 10000 |
+              docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic $c-egress
+          done
 
-      - name: Run the bronze job once (reads everything, then stops)
+      - name: Run the lakehouse job once, then again (restart with no new data)
         run: |
           mkdir -m 777 lake
           run_job() {
             docker run --rm --network lake -v "$PWD/lake:/data" \
               -e KAFKA_BOOTSTRAP=kafka:9092 -e STARTING_OFFSETS=earliest -e TRIGGER=once \
-              spark-lakehouse:test /opt/spark/bin/spark-submit /opt/jobs/bronze_ingest.py
+              -e MAX_OFFSETS_PER_TRIGGER=2000 -e WATERMARK="5 seconds" \
+              spark-lakehouse:test /opt/spark/bin/spark-submit /opt/jobs/lakehouse_ingest.py
           }
           run_job
-          echo "--- restart with no new data: must add nothing"
           run_job
 
-      - name: Check every record is in bronze exactly once
+      - name: Check the three Delta tables against Kafka
         run: |
-          docker run --rm -v "$PWD/lake:/data" -v "$PWD/pipeline/spark/tests:/tests:ro" \
-            spark-lakehouse:test /opt/spark/bin/spark-submit /tests/check_bronze.py 10000 | tee check.log
-          { echo '### Bronze check'; echo '```'; cat check.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          docker run --rm --network lake -v "$PWD/lake:/data" -v "$PWD/pipeline/spark/tests:/tests:ro" \
+            -e KAFKA_BOOTSTRAP=kafka:9092 \
+            spark-lakehouse:test /opt/spark/bin/spark-submit /tests/check_lakehouse.py 2>&1 | grep -v WARN | tee check.log
+          { echo '### Lakehouse check'; echo '```'; cat check.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Push the image
         if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/phase/')
