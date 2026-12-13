@@ -1,0 +1,42 @@
+# Scrape the VNFs and the IoT server every second.
+# Every VNF runs 4 worker processes, each with its own metrics port
+# (metrics-w0 .. metrics-w3); the IoT server has metrics-w0 and metrics-w1.
+# Sum over the workers in queries, for example
+#   sum by (pod) (rate(vnf_messages_processed_total[10s]))
+#
+# SkipDryRunOnMissingResource: the PodMonitor kind exists only after the
+# kube-prometheus-stack Application has installed its CRDs.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: vnfs
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  namespaceSelector:
+    matchNames: [vnf]
+  selector:
+    matchExpressions:
+      - {key: vnf-type, operator: Exists}
+  podMetricsEndpoints:
+    - {port: metrics-w0, interval: 1s, scrapeTimeout: 1s}
+    - {port: metrics-w1, interval: 1s, scrapeTimeout: 1s}
+    - {port: metrics-w2, interval: 1s, scrapeTimeout: 1s}
+    - {port: metrics-w3, interval: 1s, scrapeTimeout: 1s}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: iot-server
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  namespaceSelector:
+    matchNames: [ingest]
+  selector:
+    matchLabels: {app: iot-server}
+  podMetricsEndpoints:
+    - {port: metrics-w0, interval: 1s, scrapeTimeout: 1s}
+    - {port: metrics-w1, interval: 1s, scrapeTimeout: 1s}

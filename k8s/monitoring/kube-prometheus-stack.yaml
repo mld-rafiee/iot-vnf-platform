@@ -1,0 +1,35 @@
+# ArgoCD Application for the kube-prometheus-stack Helm chart (Prometheus,
+# Prometheus Operator, Grafana, node-exporter, kube-state-metrics).
+# The root app (iot-vnf-platform) creates this Application; ArgoCD then installs
+# the chart with our values file from the repository (multi-source).
+#
+# ServerSideApply: the chart's CRDs are larger than the 262144-byte annotation
+# that client-side apply stores, so normal apply fails.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: 94.2.2
+      helm:
+        releaseName: kube-prometheus-stack
+        valueFiles:
+          - $values/infra/helm/monitoring/kube-prometheus-stack-values.yaml
+    - repoURL: https://github.com/mld-rafiee/iot-vnf-platform
+      targetRevision: develop
+      ref: values
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
