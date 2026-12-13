@@ -41,7 +41,7 @@ list of them. That ordered list is a **service function chain**.
 The testbed follows that layout, with Kafka behind the receiving server:
 
 ```text
-devices ──UDP──► VNF chain (N6-LAN) ──► server ──► Kafka ──► Flink, MinIO, ClickHouse
+devices ──UDP──► VNF chain (N6-LAN) ──► server ──► Kafka ──► Spark ──► Delta Lake (Phase 3)
 ```
 
 ### The two chains
