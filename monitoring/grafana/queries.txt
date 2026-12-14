@@ -1,0 +1,20 @@
+sum by (pod) (rate(container_cpu_usage_seconds_total{job="cadvisor-1s",namespace="vnf"}[5s]))
+sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{job="cadvisor-1s",namespace="vnf"}[5s])) / sum by (pod) (rate(container_cpu_cfs_periods_total{job="cadvisor-1s",namespace="vnf"}[5s]))
+sum by (pod) (container_memory_working_set_bytes{job="cadvisor-1s",namespace="vnf"})
+sum by (pod) (container_memory_working_set_bytes{job="cadvisor-1s",namespace="vnf"}) / sum by (pod) (kube_pod_container_resource_limits{namespace="vnf",resource="memory"})
+sum by (vnf) (rate(vnf_messages_processed_total[5s]))
+sum by (vnf, reason) (rate(vnf_messages_dropped_total[5s]))
+sum by (vnf) (rate(vnf_bytes_ingress_total[5s])) * 8
+sum by (vnf) (rate(vnf_udp_rcvbuf_errors_total[5s]))
+histogram_quantile(0.95, sum by (vnf, le) (rate(vnf_processing_delay_seconds_bucket[10s])))
+histogram_quantile(0.95, sum by (sfc, le) (rate(server_chain_delay_seconds_bucket[10s])))
+sum by (instance) (rate(node_cpu_seconds_total{mode!="idle"}[1m]))
+node_memory_MemAvailable_bytes
+sum(rate(etcd_request_duration_seconds_bucket{le="1.0"}[5m])) / sum(rate(etcd_request_duration_seconds_count[5m]))
+rate(node_disk_io_time_seconds_total{instance="158.39.74.183:9100",device="sda"}[1m])
+sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h])) > 0
+rate(node_pressure_io_stalled_seconds_total{instance="158.39.74.183:9100"}[1m])
+sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{job="cadvisor-1s",namespace=~"lakehouse|ingest|iot|kafka|monitoring"}[1m]))
+sum by (namespace, pod) (container_memory_working_set_bytes{job="cadvisor-1s",namespace=~"lakehouse|ingest|iot|kafka"}) / sum by (namespace, pod) (kube_pod_container_resource_limits{namespace=~"lakehouse|ingest|iot|kafka",resource="memory"})
+prometheus_tsdb_head_series
+prometheus_tsdb_storage_blocks_bytes + prometheus_tsdb_wal_storage_size_bytes
