@@ -1,0 +1,93 @@
+# Values for the kube-prometheus-stack Helm chart (version pinned in
+# k8s/monitoring/kube-prometheus-stack.yaml). Only settings that differ from
+# the chart defaults are listed.
+#
+# Placement: everything except the per-node exporters runs on master (8 vCPU,
+# 16 GB). The VNF workers are small (1 to 4 vCPU) and their CPU is what the
+# experiments measure, so monitoring must not compete there.
+
+prometheus:
+  prometheusSpec:
+    nodeSelector: &master_node
+      kubernetes.io/hostname: master
+    tolerations: &master_toleration
+      - key: node-role.kubernetes.io/control-plane
+        operator: Exists
+        effect: NoSchedule
+    scrapeInterval: 15s          # default for everything without its own interval
+    evaluationInterval: 15s
+    retention: 7d
+    retentionSize: 24GB          # volume is 27Gi; leave room for the WAL
+    # Pick up every PodMonitor/ServiceMonitor/rule in the cluster, not only
+    # those labelled with this Helm release.
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {cpu: "2", memory: 6Gi}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-storage
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 27Gi
+          selector:
+            matchLabels:
+              volume: prometheus
+
+prometheusOperator:
+  nodeSelector: *master_node
+  tolerations: *master_toleration
+  admissionWebhooks:
+    patch:
+      nodeSelector: *master_node
+      tolerations: *master_toleration
+
+kube-state-metrics:
+  nodeSelector: *master_node
+  tolerations: *master_toleration
+
+grafana:
+  nodeSelector: *master_node
+  tolerations: *master_toleration
+  # Login stored in a Secret created by hand (not in git):
+  #   kubectl -n monitoring create secret generic grafana-admin \
+  #     --from-literal=admin-user=admin --from-literal=admin-password='<password>'
+  admin:
+    existingSecret: grafana-admin
+  persistence:
+    enabled: false                # dashboards come from git (sidecar), not the UI
+
+# Node measurements every second on every node (DaemonSet; the chart's default
+# tolerations let it run on master too).
+prometheus-node-exporter:
+  prometheus:
+    monitor:
+      interval: 1s
+      scrapeTimeout: 1s
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {cpu: 200m, memory: 128Mi}
+
+# kubelet's built-in cAdvisor updates every 10 to 15 s (chart default
+# cAdvisorInterval: 10s); 1 s container data comes from the standalone cAdvisor
+# DaemonSet (next step).
+
+# kubeadm binds these components to 127.0.0.1, so Prometheus cannot reach
+# them and their alerts would fire permanently. Not part of the experiments.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+# No receiver (mail, chat) configured yet; alerts are visible in Prometheus.
+alertmanager:
+  enabled: false

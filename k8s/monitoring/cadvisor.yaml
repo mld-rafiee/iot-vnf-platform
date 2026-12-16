@@ -1,0 +1,90 @@
+# Standalone cAdvisor (one pod per node) collecting per-container CPU, memory,
+# network and disk I/O every second, for 1 s resource forecasting.
+#
+# Why not the kubelet's built-in cAdvisor: its housekeeping interval is 10 s by
+# default (with back-off and jitter it can be longer), so scraping it every
+# second returns the same value ~10 times. Kubernetes' own node resource tests
+# use a standalone cAdvisor with a 1 s housekeeping interval for the same reason.
+#
+# Based on google/cadvisor deploy/kubernetes/base/daemonset.yaml, adapted to
+# containerd and to small nodes (worker-2 and worker-6 have 1 vCPU).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: cadvisor
+  namespace: monitoring
+  labels: {app: cadvisor}
+spec:
+  selector:
+    matchLabels: {app: cadvisor}
+  template:
+    metadata:
+      labels: {app: cadvisor}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        - operator: Exists          # every node, including master
+      containers:
+        - name: cadvisor
+          image: ghcr.io/google/cadvisor:0.61.1
+          args:
+            # cAdvisor adds a random jitter of up to one interval, so 1s gave
+            # one update every 1 to 2 s (measured: 37-39 changes per minute).
+            # 500ms gives 0.5 to 1 s, so every 1 s scrape sees a new value.
+            - --housekeeping_interval=500ms
+            - --allow_dynamic_housekeeping=false   # keep 1 s even when a container is idle
+            - --docker_only=true                   # containers only, not every systemd cgroup
+            - --enable_metrics=cpu,memory,network,diskIO
+            - --store_container_labels=false
+            - --whitelisted_container_labels=io.kubernetes.pod.namespace,io.kubernetes.pod.name,io.kubernetes.container.name
+          ports:
+            - {name: http, containerPort: 8080}
+          resources:
+            requests: {cpu: 50m, memory: 100Mi}
+            limits: {cpu: 500m, memory: 300Mi}   # 300m throttled on nodes with ~16 containers
+          volumeMounts:
+            - {name: rootfs, mountPath: /rootfs, readOnly: true}
+            - {name: var-run, mountPath: /var/run}            # containerd socket
+            - {name: sys, mountPath: /sys, readOnly: true}
+            - {name: containerd, mountPath: /var/lib/containerd, readOnly: true}
+            - {name: disk, mountPath: /dev/disk, readOnly: true}
+      volumes:
+        - {name: rootfs, hostPath: {path: /}}
+        - {name: var-run, hostPath: {path: /var/run}}
+        - {name: sys, hostPath: {path: /sys}}
+        - {name: containerd, hostPath: {path: /var/lib/containerd}}
+        - {name: disk, hostPath: {path: /dev/disk}}
+---
+# Scrape every second. Rewrites cAdvisor's container labels into the usual
+# namespace / pod / container labels and adds the node name. Only series of a
+# named container are kept: the node's root cgroup (node-exporter covers it)
+# and each pod's pause (sandbox) container have no container name.
+# Note: an empty "regex" is left out by the Prometheus Operator, and Prometheus
+# then uses its default "(.*)", which matches everything; hence keep + ".+".
+# Queries: job="cadvisor-1s" (the kubelet's 10 s cAdvisor has the same metric
+# names under job="kubelet").
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: cadvisor-1s
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  jobLabel: app
+  selector:
+    matchLabels: {app: cadvisor}
+  podMetricsEndpoints:
+    - port: http
+      interval: 1s
+      scrapeTimeout: 1s
+      relabelings:
+        - {targetLabel: job, replacement: cadvisor-1s}
+        - {sourceLabels: [__meta_kubernetes_pod_node_name], targetLabel: node}
+      metricRelabelings:
+        - {sourceLabels: [container_label_io_kubernetes_container_name], regex: ".+", action: keep}
+        - {sourceLabels: [container_label_io_kubernetes_pod_namespace], targetLabel: namespace}
+        - {sourceLabels: [container_label_io_kubernetes_pod_name], targetLabel: pod}
+        - {sourceLabels: [container_label_io_kubernetes_container_name], targetLabel: container}
+        - {regex: "container_label_.*|image|name", action: labeldrop}   # keep id: two cgroups of one container (restart) stay distinct

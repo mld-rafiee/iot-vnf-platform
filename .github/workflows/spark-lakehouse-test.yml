@@ -1,0 +1,134 @@
+name: spark-lakehouse-test
+
+# Unit-tests the transformations, builds the Spark + Delta image, runs the lakehouse job
+# against a real Kafka broker (twice: the second run is a restart), checks the three
+# Delta tables against the same Kafka data, then pushes the image.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "pipeline/spark/**"
+      - ".github/workflows/spark-lakehouse-test.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  IMAGE: ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse
+
+jobs:
+  integration:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Spark 4 needs Java 17 or newer; the runner's default java is 11.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Unit tests of the transformations (PySpark, no Kafka, no Delta)
+        run: |
+          set -o pipefail
+          python -m pip install "pyspark==4.1.1" pytest
+          python -m pytest -v pipeline/spark/tests/test_transforms.py 2>&1 | tee unit.log
+          { echo '### Unit tests'; echo '```'; grep -E "PASSED|FAILED|passed|failed" unit.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the Spark + Delta image (jars resolved from Maven Central here)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: pipeline/spark/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: spark-lakehouse:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start a one-node Kafka (KRaft) and create the topics
+        run: |
+          docker network create lake
+          docker run -d --name kafka --network lake \
+            -e KAFKA_NODE_ID=1 -e KAFKA_PROCESS_ROLES=broker,controller \
+            -e KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093 \
+            -e KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092 \
+            -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+            -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT \
+            -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093 \
+            -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 \
+            apache/kafka:4.1.0
+          for i in $(seq 1 30); do docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list && break; sleep 2; done
+          for t in sfc1-egress sfc2-egress; do
+            docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --topic $t --partitions 3
+          done
+
+      - name: Produce 2 x 10000 egress-shaped messages
+        run: |
+          for c in sfc1 sfc2; do
+            python pipeline/spark/tests/make_messages.py $c 10000 |
+              docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic $c-egress
+          done
+
+      - name: Run the lakehouse job once, then again (restart with no new data)
+        run: |
+          mkdir -m 777 lake
+          run_job() {
+            docker run --rm --network lake -v "$PWD/lake:/data" \
+              -e KAFKA_BOOTSTRAP=kafka:9092 -e STARTING_OFFSETS=earliest -e TRIGGER=once \
+              -e MAX_OFFSETS_PER_TRIGGER=2000 -e WATERMARK="5 seconds" \
+              spark-lakehouse:test /opt/spark/bin/spark-submit /opt/jobs/lakehouse_ingest.py
+          }
+          run_job
+          run_job
+
+      - name: Check the three Delta tables against Kafka
+        run: |
+          set -o pipefail
+          docker run --rm --network lake -v "$PWD/lake:/data" -v "$PWD/pipeline/spark/tests:/tests:ro" \
+            -e KAFKA_BOOTSTRAP=kafka:9092 \
+            spark-lakehouse:test /opt/spark/bin/spark-submit /tests/check_lakehouse.py 2>&1 | grep -v WARN | tee check.log
+          { echo '### Lakehouse check'; echo '```'; cat check.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Unit tests of the Prometheus export (fake Prometheus, no Spark)
+        run: |
+          set -o pipefail
+          python -m pytest -v pipeline/spark/tests/test_prometheus_export.py 2>&1 | tee export-unit.log
+          { echo '### Prometheus export unit tests'; echo '```'; grep -E "PASSED|FAILED|passed|failed" export-unit.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prometheus export into Delta (fake Prometheus; rerun of an hour must replace it)
+        run: |
+          set -o pipefail
+          docker run -d --name fakeprom --network lake -v "$PWD/pipeline/spark/tests:/tests:ro" \
+            spark-lakehouse:test python3 /tests/fake_prometheus.py 9090
+          sleep 2
+          export_job() {
+            docker run --rm --network lake -v "$PWD/lake:/data" -e PROMETHEUS_URL=http://fakeprom:9090 "$@" \
+              spark-lakehouse:test /opt/spark/bin/spark-submit /opt/jobs/prometheus_export.py
+          }
+          export_job -e HOUR=2026-12-14T09
+          export_job -e HOUR=2026-12-14T09     # same hour again: replaced, not added
+          export_job -e LOOKBACK_HOURS=2       # the two latest whole hours
+          docker run --rm -v "$PWD/lake:/data" -v "$PWD/pipeline/spark/tests:/tests:ro" \
+            spark-lakehouse:test /opt/spark/bin/spark-submit /tests/check_prometheus_export.py 3 2>&1 | grep -v WARN | tee export.log
+          { echo '### Prometheus export check'; echo '```'; cat export.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push the image
+        if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/phase/')
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag spark-lakehouse:test $IMAGE:latest
+          docker tag spark-lakehouse:test $IMAGE:${GITHUB_SHA::7}
+          docker push $IMAGE:latest
+          docker push $IMAGE:${GITHUB_SHA::7}

@@ -4,6 +4,12 @@ IoT Gateway — one instance per software gateway.
 Uses multiprocessing to bypass Python GIL:
 each producer process gets its own CPU core.
 
+Devices are timed by one event scheduler per gateway (a priority queue of
+"next reading time" per device), not one thread per device. Each device keeps
+its own rate, sensor type, source port and reading model. With 1,000 threads,
+the gateway process spent most of its CPU in the kernel (waking threads and
+handing over the Python lock), which starved the producers.
+
 Network path (like real devices): every reading is sent as a UDP packet
 straight to the first VNF of its chain (firewall-1 or firewall-2). Identity is
 in the UDP header (vnfs/shared/iot_ports.py): source port = this gateway's
@@ -14,9 +20,11 @@ sources, unknown sources, wrong-chain traffic) is mixed in, so the firewall
 rules see real traffic to drop; hostile packets are not written to iot-raw.
 """
 import collections
+import heapq
 import json
 import logging
 import multiprocessing
+import os
 import random
 import resource
 import socket
@@ -31,7 +39,9 @@ import iot_ports as P
 
 log = logging.getLogger(__name__)
 
-_BUFFER_SIZE = 1_000_000
+_BUFFER_SIZE = 1_000_000                 # readings the gateway queue may hold
+_CHUNK = 200                             # readings per queue item (fewer queue operations)
+_CHUNK_MAX_WAIT = 0.01                   # send a partial chunk after 10 ms
 
 _SENSOR_DISTRIBUTION = [
     (EnvironmentalSensor, 0.4),
@@ -65,15 +75,60 @@ def _create_devices(n: int, gateway_id: str, rates: list) -> list:
     return devices
 
 
-def _device_worker(sensor, queue: multiprocessing.Queue, stop_event):
-    interval = 1.0 / sensor.rate
+def _device_scheduler(devices: list, queue: multiprocessing.Queue, stop_event, stats: dict):
+    """
+    Emit every device's readings at its own rate from one thread.
+
+    A heap holds (next_due_time, device_index). The loop pops every device that
+    is due, emits its reading, and schedules its next one at due + 1/rate
+    (absolute times, so rates do not drift). Readings go to the producers in
+    chunks of _CHUNK. If the queue is full, the readings of that chunk are
+    counted as dropped at the gateway (uplink congestion) and not built.
+    """
+    start = time.monotonic()
+    # Spread the first readings over one interval so devices are not in phase.
+    heap = [(start + random.random() / d.rate, i) for i, d in enumerate(devices)]
+    heapq.heapify(heap)
+    chunk, chunk_start = [], time.monotonic()
+    full = False                         # queue was full at the last put
+
+    def flush():
+        nonlocal chunk, chunk_start, full
+        if chunk:
+            try:
+                queue.put_nowait(chunk)
+                stats["queued"] += len(chunk)
+                full = False
+            except Exception:            # queue.Full
+                stats["dropped"] += len(chunk)
+                full = True
+        chunk, chunk_start = [], time.monotonic()
+
     while not stop_event.is_set():
-        message = sensor.generate()
-        try:
-            queue.put_nowait((sensor.source_port, message))
-        except Exception:
-            pass  # Drop if queue full
-        time.sleep(interval)
+        now = time.monotonic()
+        while heap and heap[0][0] <= now:
+            due, i = heapq.heappop(heap)
+            d = devices[i]
+            if full:
+                stats["dropped"] += 1          # do not build a reading that cannot be sent
+                if len(chunk) == 0 and now - chunk_start >= _CHUNK_MAX_WAIT:
+                    full = queue.full()        # re-check about every 10 ms
+                    chunk_start = now
+            else:
+                chunk.append((d.source_port, d.generate()))
+                if len(chunk) >= _CHUNK:
+                    flush()
+            stats["due"] += 1
+            nxt = due + 1.0 / d.rate
+            if nxt < now - 1.0:                # fell >1 s behind: skip, do not burst
+                stats["late_skipped"] += 1
+                nxt = now + 1.0 / d.rate
+            heapq.heappush(heap, (nxt, i))
+        if chunk and time.monotonic() - chunk_start >= _CHUNK_MAX_WAIT:
+            flush()
+        wait = (heap[0][0] - time.monotonic()) if heap else 0.01
+        if wait > 0:
+            time.sleep(min(wait, _CHUNK_MAX_WAIT))
 
 
 def _producer_worker(
@@ -155,9 +210,23 @@ def _producer_worker(
         "linger.ms": 50,
         "batch.size": 131072,
         "compression.type": "lz4",
-        "queue.buffering.max.messages": 500000,
-        "queue.buffering.max.kbytes": 524288,
+        # Bounded local buffer, like a real gateway's store-and-forward queue.
+        # Measured with Kafka unreachable (204-byte readings): 500,000 messages
+        # took ~220 MB per producer; 4 producers plus the gateway queue went
+        # over the pod's 1.5 GiB limit and the kernel killed the gateway on
+        # 2026-12-10. 100,000 messages take ~50 MB, so ~200 MB for all four.
+        # When the buffer is full, readings are dropped and counted.
+        "queue.buffering.max.messages": 100000,
+        "queue.buffering.max.kbytes": 32768,
     })
+
+    # Readings Kafka did not get: buffer full (dropped here) or delivery
+    # failed later (for example timed out while Kafka was unreachable).
+    kafka_lost = collections.Counter()
+
+    def on_delivery(err, _msg):
+        if err is not None:
+            kafka_lost["delivery_failed"] += 1
 
     total_bytes = 0
     udp_errors = 0
@@ -168,15 +237,11 @@ def _producer_worker(
 
     while not stop_event.is_set():
         batch = []
-        try:
-            while len(batch) < batch_size:
-                try:
-                    msg = queue.get_nowait()
-                    batch.append(msg)
-                except Exception:
-                    break
-        except Exception:
-            pass
+        while len(batch) < batch_size:
+            try:
+                batch.extend(queue.get_nowait())      # one chunk of readings
+            except Exception:
+                break
 
         if not batch:
             time.sleep(0.005)
@@ -203,9 +268,14 @@ def _producer_worker(
                 if udp_errors % 10000 == 1:
                     log.error(f"UDP send error ({udp_errors} so far): {e!r}")
             try:
-                producer.produce(topics["raw"], key=msg_key, value=msg_value)
+                producer.produce(topics["raw"], key=msg_key, value=msg_value,
+                                 on_delivery=on_delivery)
+            except BufferError:
+                kafka_lost["buffer_full"] += 1
             except Exception as e:
-                log.error(f"Kafka error: {e}")
+                kafka_lost["other"] += 1
+                if kafka_lost["other"] % 10000 == 1:
+                    log.error(f"Kafka error ({kafka_lost['other']} so far): {e!r}")
 
             if hostile_frac and random.random() < hostile_frac:
                 h_sport, h_chain, kind = hostile_packet(sport, msg)
@@ -242,8 +312,9 @@ def _producer_worker(
             log.info(
                 f"TX rate: {rate_mbps:.2f} Mbps | "
                 f"NNE target: {nne_mbps:.2f} Mbps | "
-                f"Queue: {queue.qsize()} | "
-                f"hostile sent: {dict(hostile_sent)} | UDP errors: {udp_errors}"
+                f"Queue: ~{queue.qsize() * _CHUNK} | "
+                f"hostile sent: {dict(hostile_sent)} | UDP errors: {udp_errors} | "
+                f"Kafka lost: {dict(kafka_lost)}"
             )
             total_bytes = 0
             last_report = now
@@ -252,6 +323,26 @@ def _producer_worker(
 
 
 class Gateway:
+
+    def _exit_if_broken(self, scheduler, producers):
+        """Exit the gateway if its scheduler thread or a producer process died.
+
+        A dead producer stops a quarter of the traffic; a dead scheduler stops
+        all of it. Either way the gateway exits; main.py sees that and exits
+        too, so Kubernetes restarts the pod. The producers are killed first:
+        they are non-daemon children, and exiting while they run would block.
+        """
+        dead = [p for p in producers if not p.is_alive()]
+        if scheduler.is_alive() and not dead:
+            return
+        for p in dead:
+            log.error(f"[{self.gateway_id}] Producer PID {p.pid} exited with code {p.exitcode}")
+        if not scheduler.is_alive():
+            log.error(f"[{self.gateway_id}] Device scheduler thread stopped")
+        for p in producers:
+            if p.is_alive():
+                p.kill()
+        os._exit(1)
 
     def __init__(self, gateway_id: str, num_devices: int, config: dict):
         self.gateway_id = gateway_id
@@ -265,8 +356,9 @@ class Gateway:
             f"with {_NUM_PRODUCERS} producer processes"
         )
 
-        # Shared queue between device threads and producer processes
-        queue = multiprocessing.Queue(maxsize=_BUFFER_SIZE)
+        # Shared queue between the device scheduler and the producer processes.
+        # Items are chunks of up to _CHUNK readings.
+        queue = multiprocessing.Queue(maxsize=_BUFFER_SIZE // _CHUNK)
         stop_event = multiprocessing.Event()
 
         # Start producer processes (each on its own CPU core)
@@ -284,23 +376,36 @@ class Gateway:
         devices = _create_devices(
             self.num_devices, self.gateway_id, self._rates
         )
-        threads = []
         thread_stop = threading.Event()
-        for sensor in devices:
-            t = threading.Thread(
-                target=_device_worker,
-                args=(sensor, queue, thread_stop),
-                daemon=True,
-            )
-            t.start()
-            threads.append(t)
+        stats = collections.Counter()
+        scheduler = threading.Thread(
+            target=_device_scheduler,
+            args=(devices, queue, thread_stop, stats),
+            daemon=True,
+        )
+        scheduler.start()
 
-        log.info(f"[{self.gateway_id}] All {len(devices)} devices started")
+        expected = sum(d.rate for d in devices)
+        log.info(f"[{self.gateway_id}] All {len(devices)} devices started "
+                 f"(one scheduler; configured {expected:,.0f} readings/s)")
 
+        report = self.config["logging"]["report_interval_seconds"]
         try:
-            # Keep main process alive
+            last, prev = time.time(), collections.Counter()
             while True:
-                time.sleep(1)
+                time.sleep(report)
+                now = time.time()
+                cur = collections.Counter(stats)
+                dt = now - last
+                d = {k: (cur[k] - prev[k]) / dt for k in ("due", "queued", "dropped", "late_skipped")}
+                log.info(
+                    f"[{self.gateway_id}] devices: {d['due']:,.0f}/s due "
+                    f"(configured {expected:,.0f}/s), {d['queued']:,.0f}/s queued, "
+                    f"{d['dropped']:,.0f}/s dropped at gateway (queue full), "
+                    f"{d['late_skipped']:,.0f}/s skipped late"
+                )
+                last, prev = now, cur
+                self._exit_if_broken(scheduler, producers)
         except KeyboardInterrupt:
             log.info(f"[{self.gateway_id}] Stopping...")
             thread_stop.set()

@@ -1,0 +1,25 @@
+<!-- Only used to download the extra jars the Spark job needs (no Java code here).
+     Versions are set by the Dockerfile build arguments. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>no.uio.iotvnf</groupId>
+  <artifactId>spark-lakehouse-deps</artifactId>
+  <version>1</version>
+  <packaging>pom</packaging>
+  <properties>
+    <spark.version>4.1.1</spark.version>
+    <delta.version>4.4.0</delta.version>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>io.delta</groupId>
+      <artifactId>delta-spark_4.1_2.13</artifactId>
+      <version>${delta.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.spark</groupId>
+      <artifactId>spark-sql-kafka-0-10_2.13</artifactId>
+      <version>${spark.version}</version>
+    </dependency>
+  </dependencies>
+</project>
