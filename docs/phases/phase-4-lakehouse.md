@@ -1,12 +1,13 @@
-# Phase 3: Lakehouse (Spark Structured Streaming + Delta Lake)
+# Phase 4: Lakehouse (Spark Structured Streaming + Delta Lake)
 
 ## Status: Complete ✅
 
 ## Overview
 
-Phase 3 stores what the chains deliver. One Spark application reads the two
-egress topics from Kafka and writes three Delta Lake tables on a local volume
-on `tool-node-1`.
+Phase 4 stores what the chains deliver and what monitoring measures. One
+Spark application reads the two egress topics from Kafka and writes three
+Delta Lake tables on a local volume on `tool-node-1`; an hourly job copies the
+1 s measurements from Prometheus (Phase 3) into a fourth table.
 
 ```text
 IoT server ──► Kafka (sfc1-egress, sfc2-egress, 1 hour retention)
@@ -19,6 +20,8 @@ IoT server ──► Kafka (sfc1-egress, sfc2-egress, 1 hour retention)
                   │
                   ▼
           /mnt/lakehouse on tool-node-1 (Delta tables, zstd Parquet)
+                  ▲
+Prometheus (Phase 3) ── hourly CronJob ──► gold/vnf_measurements_1s
 ```
 
 By the end of this phase you have:
@@ -27,6 +30,7 @@ By the end of this phase you have:
 - A raw sample of the traffic, and per-second delay measurements built from
   every message, per chain, gateway, sensor type and VNF
 - A local persistent volume for the tables, and Kafka on persistent storage
+- An hourly export of the 1 s VNF measurements from Prometheus into Delta
 - CI that runs the application against a real Kafka broker and checks every
   table against the same Kafka data
 
@@ -149,14 +153,13 @@ does not already ship, so no library is on the classpath twice.
 
 ## Storage
 
-Phase 3 adds local persistent volumes on Cinder volumes
-(`k8s/storage/local-volumes.yaml`, storage class `local-storage`):
+Phase 4 adds two local persistent volumes on Cinder volumes
+(`k8s/storage/local-volumes.yaml`, storage class `local-storage` from Phase 3):
 
 | Node | Mount | Used by | Size |
 |------|-------|---------|------|
 | tool-node-1 | `/mnt/lakehouse` | Delta tables (`pv-lakehouse`) | 20 GB |
 | edge-node | `/mnt/kafka` | Kafka broker (`pv-kafka`) | 20 GB |
-| master | `/mnt/minio` | Not used yet | 30 GB |
 
 A local PV is tied to one node; `WaitForFirstConsumer` makes the scheduler
 place the pod on that node. The Spark container runs as uid 185, so the mount
@@ -171,6 +174,34 @@ is owned by `185:185`.
 | Total | about 1.3 GB per day; the 18 GB volume holds about 14 days |
 
 Measured over 10 hours at 6,000 to 7,000 messages per second.
+
+---
+
+## Export of the 1 s measurements from Prometheus
+
+Prometheus (Phase 3) keeps 7 days. A CronJob (`prometheus-export`, minute 7 of
+every hour, UTC) copies the per-second VNF measurements into
+`gold/vnf_measurements_1s` for long-term storage and forecasting. It exports
+every whole hour of the last 24 that is not yet in the table; rewriting an
+hour replaces it (Delta `replaceWhere`), so reruns never duplicate rows.
+
+One row per second and VNF:
+
+| Column | Source |
+|--------|--------|
+| `cpu_cores`, `cpu_throttled_share` | cAdvisor, `irate` over the last two samples |
+| `memory_working_set_bytes`, `memory_limit_bytes` | cAdvisor, kube-state-metrics |
+| `messages_per_s`, `dropped_per_s`, `ingress_bytes_per_s`, `egress_bytes_per_s`, `udp_rcvbuf_errors_per_s` | VNF metrics, `irate`, summed over the 4 worker processes |
+| `processing_delay_mean_s`, `processing_delay_p95_s` | VNF histogram, 10 s window |
+| `second`, `hour`, `event_date`, `vnf` | Keys and partition |
+
+Values Prometheus does not have for a second stay null. Measured: the first
+run exported 24 hours in 11 minutes, 21,600 rows per hour (3,600 s x 6 VNFs).
+The table is a cleaned per-second record rather than a summary, so strictly it
+belongs to the silver layer; Phase 5 moves it there.
+
+Files: `pipeline/spark/jobs/prometheus_export.py`,
+`k8s/lakehouse/prometheus-export.yaml`.
 
 ---
 
@@ -204,6 +235,7 @@ Two faults found while running this phase are fixed in
 | Silver layer | Cleaned per-record table | Not stored | Same disk budget | Parsing and validation happen inside the gold queries |
 | Late data | Watermark chosen per use case | 30 s | Messages arrive within seconds | Messages later than 30 s are left out of their window |
 | Cross-node delays | Hardware timestamps or PTP | `transit_*` and `chain_delay` use clocks on two nodes, synchronised by NTP | No PTP in the cloud | About 1 ms uncertainty; `processing_*` is unaffected |
+| Per-second rates (export) | `rate` over minutes | `irate` over the last two 1 s samples | 1 s resolution | Noisier values; delays use a 10 s window |
 | Kafka retention | Days | 1 hour | Kafka is a short buffer in front of the lakehouse | An outage of the application longer than 1 hour loses data |
 | Gateway buffer | Store-and-forward, sized by the vendor | 100,000 messages per producer, about 30 s of Kafka outage | Pod memory limit | Longer Kafka outages drop readings (counted) |
 
@@ -224,6 +256,12 @@ Two faults found while running this phase are fixed in
 With a run-once trigger Spark writes a window only two micro-batches after the
 watermark has passed it, so the CI run cannot produce every window; on the
 cluster the application runs continuously and writes them all.
+
+The same workflow tests the Prometheus export: unit tests against a small
+fake Prometheus (`tests/fake_prometheus.py`, `tests/test_prometheus_export.py`),
+then three runs of the job into Delta (one hour, the same hour again, the two
+latest hours) and `tests/check_prometheus_export.py`, which requires exactly
+3 hours x 3 VNFs x 3,600 rows, no duplicates and no empty values.
 
 `.github/workflows/firewall-nft-test.yml` also runs
 `edge/iot-simulator/tests/test_supervision.py`: the simulator must exit when
@@ -267,4 +305,17 @@ kubectl -n kafka exec iot-kafka-dual-role-0 -- /opt/kafka/bin/kafka-get-offsets.
 # Table sizes and the Delta commit log
 ssh tool-node-1 'sudo du -sh /mnt/lakehouse/lakehouse/bronze /mnt/lakehouse/lakehouse/gold'
 ssh tool-node-1 'sudo ls /mnt/lakehouse/lakehouse/gold/chain_delay_1s/_delta_log | tail -3'
+
+# Prometheus export runs and their output
+kubectl -n lakehouse get jobs
+kubectl -n lakehouse logs job/<job name> | grep '"hour"'
+
+# Describe a table (rows per hour, empty values per column)
+kubectl -n lakehouse run delta-check --rm -i --restart=Never \
+  --image=ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse:latest --overrides='{"spec":{
+  "nodeSelector":{"kubernetes.io/hostname":"tool-node-1"},"securityContext":{"runAsUser":185},
+  "containers":[{"name":"delta-check","image":"ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse:latest",
+  "command":["/opt/spark/bin/spark-submit","/opt/jobs/describe_table.py","/data/lakehouse/gold/vnf_measurements_1s"],
+  "volumeMounts":[{"name":"data","mountPath":"/data"}]}],
+  "volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"lakehouse-data"}}]}}'
 ```
