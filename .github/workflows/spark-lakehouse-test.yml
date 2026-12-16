@@ -101,6 +101,29 @@ jobs:
             spark-lakehouse:test /opt/spark/bin/spark-submit /tests/check_lakehouse.py 2>&1 | grep -v WARN | tee check.log
           { echo '### Lakehouse check'; echo '```'; cat check.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Unit tests of the Prometheus export (fake Prometheus, no Spark)
+        run: |
+          set -o pipefail
+          python -m pytest -v pipeline/spark/tests/test_prometheus_export.py 2>&1 | tee export-unit.log
+          { echo '### Prometheus export unit tests'; echo '```'; grep -E "PASSED|FAILED|passed|failed" export-unit.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prometheus export into Delta (fake Prometheus; rerun of an hour must replace it)
+        run: |
+          set -o pipefail
+          docker run -d --name fakeprom --network lake -v "$PWD/pipeline/spark/tests:/tests:ro" \
+            spark-lakehouse:test python3 /tests/fake_prometheus.py 9090
+          sleep 2
+          export_job() {
+            docker run --rm --network lake -v "$PWD/lake:/data" -e PROMETHEUS_URL=http://fakeprom:9090 "$@" \
+              spark-lakehouse:test /opt/spark/bin/spark-submit /opt/jobs/prometheus_export.py
+          }
+          export_job -e HOUR=2026-12-14T09
+          export_job -e HOUR=2026-12-14T09     # same hour again: replaced, not added
+          export_job -e LOOKBACK_HOURS=2       # the two latest whole hours
+          docker run --rm -v "$PWD/lake:/data" -v "$PWD/pipeline/spark/tests:/tests:ro" \
+            spark-lakehouse:test /opt/spark/bin/spark-submit /tests/check_prometheus_export.py 3 2>&1 | grep -v WARN | tee export.log
+          { echo '### Prometheus export check'; echo '```'; cat export.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Push the image
         if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/phase/')
         run: |
