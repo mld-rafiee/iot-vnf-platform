@@ -55,14 +55,6 @@ conntrack (firewalls, NAT), Snort 3 (DPI), AES-256-GCM and Brotli.
 | 6 | Data quality ("data is trusted") | ⏳ Pending | |
 | 7 | CI/CD + IaC, Helm profiles ("anyone can run it") | ⏳ Pending | |
 
-## Releases
-
-| Tag | Content |
-|-----|---------|
-| v0.2.0 | Phases 0 and 1 |
-| v0.3.0 | Phase 2 |
-| v0.4.0 | Phases 3 and 4 (monitoring, lakehouse) |
-
 ## Tech Stack
 
 | Layer | Tool |
