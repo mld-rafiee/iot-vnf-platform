@@ -4,7 +4,7 @@
 # retention.bytes is PER PARTITION (3 partitions per topic); old closed segments are
 # deleted when a partition exceeds it. segment.bytes is small so segments close often.
 # file.delete.delay.ms: deleted segments are removed from disk after 5 s instead of 60 s.
-# Total cap: about 3 GiB. Revisit when Kafka gets persistent storage (Phase 3).
+# Total cap: about 3 GiB. Kafka has persistent storage since Phase 4; caps not yet revisited.
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic

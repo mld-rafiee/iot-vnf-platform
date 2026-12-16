@@ -1,11 +1,18 @@
-# Phase 4: Monitoring (Prometheus + Grafana, 1 s measurements)
+# Phase 3: Monitoring (Prometheus + Grafana, 1 s measurements)
 
 ## Status: Complete ✅
 
 ## Overview
 
-Phase 4 makes the platform observable at one-second resolution, the
+Phase 3 makes the platform observable at one-second resolution, the
 resolution needed for resource forecasting and autoscaling research.
+
+Monitoring comes before the data platform (Phase 4) on purpose. In
+production practice it is the base everything else relies on: Google's SRE
+book puts monitoring at the bottom of its service reliability hierarchy, and
+in NFV and 5G management (ETSI GS NFV-IFA 027, 3GPP TS 28.550) collecting
+performance measurements is part of running every network function. The data
+platform then consumes those measurements.
 
 ```text
 VNFs (4 worker processes each) ─┐
@@ -15,8 +22,7 @@ cAdvisor DaemonSet (every node) ┘
                                  ▼
                Prometheus on master (7 days) ──► Grafana dashboards
                                  │
-                                 ▼ hourly CronJob
-               Delta table gold/vnf_measurements_1s (long term, ML)
+                                 ▼ Phase 4 exports them to Delta Lake (long term, ML)
 ```
 
 By the end of this phase you have:
@@ -25,7 +31,7 @@ By the end of this phase you have:
   ArgoCD from the kube-prometheus-stack Helm chart
 - Per-container CPU, memory and throttling updated every second
 - Two Grafana dashboards: VNF performance metrics (1 s) and platform health
-- An hourly export of the per-second VNF measurements into Delta Lake
+- Local persistent volumes (storage class `local-storage`), the first one for Prometheus
 
 ---
 
@@ -80,7 +86,7 @@ VNF workers have 1 to 4 vCPU and their CPU is what experiments measure.
 | `k8s/monitoring/podmonitors.yaml` | VNFs and IoT server, every 1 s |
 | `k8s/monitoring/cadvisor.yaml` | cAdvisor DaemonSet and its PodMonitor |
 | `monitoring/grafana/build_dashboards.py` | Generates `k8s/monitoring/dashboards.yaml` and `queries.txt` |
-| `pipeline/spark/jobs/prometheus_export.py`, `k8s/lakehouse/prometheus-export.yaml` | Hourly export to Delta |
+| `k8s/storage/local-volumes.yaml` | Storage class `local-storage` and the local persistent volumes |
 
 ### Notes on the configuration
 
@@ -113,25 +119,21 @@ ConfigMap labelled `grafana_dashboard: "1"`.
 
 ---
 
-## Export to Delta Lake
+## Storage
 
-A CronJob (`prometheus-export`, minute 7 of every hour, UTC) exports every
-whole hour of the last 24 that is not yet in `gold/vnf_measurements_1s`.
-Rewriting an hour replaces it (Delta `replaceWhere`), so reruns never
-duplicate rows.
+Prometheus keeps its data on a local persistent volume: a 30 GB Cinder volume
+attached to master and mounted at `/mnt/prometheus` (`pv-prometheus`, storage
+class `local-storage`, no dynamic provisioning, `WaitForFirstConsumer`,
+`Retain`). A local volume is tied to one node, so the scheduler places
+Prometheus on master. Prometheus runs as uid 1000, group 2000.
 
-One row per second and VNF:
-
-| Column | Source |
-|--------|--------|
-| `cpu_cores`, `cpu_throttled_share` | cAdvisor, `irate` over the last two samples |
-| `memory_working_set_bytes`, `memory_limit_bytes` | cAdvisor, kube-state-metrics |
-| `messages_per_s`, `dropped_per_s`, `ingress_bytes_per_s`, `egress_bytes_per_s`, `udp_rcvbuf_errors_per_s` | VNF metrics, `irate`, summed over worker processes |
-| `processing_delay_mean_s`, `processing_delay_p95_s` | VNF histogram, 10 s window |
-| `second`, `hour`, `event_date`, `vnf` | Keys and partition |
-
-Values Prometheus does not have for a second stay null. Measured: the first
-run exported 24 hours in 11 minutes, 21,600 rows per hour (3,600 s x 6 VNFs).
+```bash
+# On master, once
+sudo mkdir -p /mnt/prometheus
+# /etc/fstab: LABEL=<volume label> /mnt/prometheus ext4 defaults,nofail 0 2
+sudo mount /mnt/prometheus && sudo systemctl daemon-reload
+sudo chown 1000:2000 /mnt/prometheus
+```
 
 ---
 
@@ -151,11 +153,10 @@ run exported 24 hours in 11 minutes, 21,600 rows per hour (3,600 s x 6 VNFs).
 
 | Area | Real world | Testbed | Why | Effect on results |
 |------|-----------|---------|-----|-------------------|
-| Prometheus availability | Two replicas or a long-term store (Thanos, Mimir) | One replica, local volume, 7 days | Single-node testbed | Losing master's volume loses the last 7 days not yet exported |
+| Prometheus availability | Two replicas or a long-term store (Thanos, Mimir) | One replica, local volume, 7 days | Single-node testbed | Losing master's volume loses up to 7 days (Phase 4 exports them hourly) |
 | Alerting | Alertmanager with receivers | Rules evaluated, no Alertmanager | No receiver configured | Alerts visible only in the Prometheus UI |
 | Control-plane monitors | Scrape controller manager, scheduler, etcd | Disabled | kubeadm binds them to localhost | etcd health seen through the API server's request durations |
 | Container resource data | kubelet cAdvisor (10 to 15 s) | Standalone cAdvisor, 500 ms housekeeping | 1 s research resolution | 0.03 to 0.11 cores per node; on nodes with about 16 containers cAdvisor is briefly throttled at 500m (VNF nodes: 0) |
-| Per-second rates | `rate` over minutes | `irate` over the last two 1 s samples | 1 s resolution | Noisier values; delays use a 10 s window |
 | etcd storage | Dedicated SSD | Root disk on spinning-disk cloud storage (NREC offers no SSD to this project) | Platform limit | During bursts of cluster activity the root disk saturates, etcd writes take seconds, and controllers restart; in calm periods 99.5 % of etcd requests finish within 1 s |
 
 ---
@@ -172,16 +173,4 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
 curl -s localhost:9090/api/v1/query --data-urlencode \
   'query=avg by (node) (changes(container_cpu_usage_seconds_total{job="cadvisor-1s",namespace="vnf"}[1m]))'
 
-# Export runs and their output
-kubectl -n lakehouse get jobs
-kubectl -n lakehouse logs job/<job name> | grep '"hour"'
-
-# Describe the exported table (rows per hour, empty values per column)
-kubectl -n lakehouse run delta-check --rm -i --restart=Never \
-  --image=ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse:latest --overrides='{"spec":{
-  "nodeSelector":{"kubernetes.io/hostname":"tool-node-1"},"securityContext":{"runAsUser":185},
-  "containers":[{"name":"delta-check","image":"ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse:latest",
-  "command":["/opt/spark/bin/spark-submit","/opt/jobs/describe_table.py","/data/lakehouse/gold/vnf_measurements_1s"],
-  "volumeMounts":[{"name":"data","mountPath":"/data"}]}],
-  "volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"lakehouse-data"}}]}}'
 ```
