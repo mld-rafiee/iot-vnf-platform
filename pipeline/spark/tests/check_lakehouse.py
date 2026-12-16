@@ -12,6 +12,8 @@ every row that is written must be exact.
 import os
 import sys
 
+from pyspark.sql import functions as F
+
 sys.path.insert(0, "/opt/jobs")
 import lakehouse_ingest as L  # noqa: E402
 
@@ -26,9 +28,16 @@ failures = []
 def compare(name, got, expected, keys):
     got_n, uniq_n = got.count(), got.select(*keys).distinct().count()
     joined = got.alias("g").join(expected.alias("e"), keys, "left")
-    wrong = joined.where("e.messages IS NULL OR g.messages != e.messages").count()
+    bad = joined.where("e.messages IS NULL OR g.messages != e.messages")
+    wrong = bad.count()
+    fewer = bad.where("g.messages < e.messages").count()   # late data left out
+    more = bad.where("g.messages > e.messages OR e.messages IS NULL").count()   # a real bug
     exp_n = expected.count()
-    print(f"{name}: rows={got_n} unique={uniq_n} expected_windows={exp_n} wrong_counts={wrong}")
+    print(f"{name}: rows={got_n} unique={uniq_n} expected_windows={exp_n} wrong_counts={wrong} "
+          f"(fewer={fewer}, more_or_unknown={more})")
+    if wrong:
+        bad.select(*[f"g.{k}" for k in keys], F.col("g.messages").alias("got"),
+                   F.col("e.messages").alias("expected")).show(5, truncate=False)
     if got_n != uniq_n or wrong or got_n < 0.5 * exp_n:
         failures.append(name)
 
