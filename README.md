@@ -55,21 +55,6 @@ conntrack (firewalls, NAT), Snort 3 (DPI), AES-256-GCM and Brotli.
 | 6 | Data quality ("data is trusted") | ⏳ Pending | |
 | 7 | CI/CD + IaC, Helm profiles ("anyone can run it") | ⏳ Pending | |
 
-## Releases
-
-| Tag | Content |
-|-----|---------|
-| v0.2.0 | Phases 0 and 1 |
-| v0.3.0 | Phase 2 |
-| v0.4.0 | Lakehouse (Phase 4; built before monitoring, see below) |
-| v0.5.0 | Monitoring (Phase 3) and the Prometheus export |
-| v0.5.1 | Phase order corrected: monitoring is Phase 3, the lakehouse Phase 4 |
-
-The lakehouse was built first. Monitoring was then made Phase 3 because it is
-the base the data platform relies on (Google SRE service reliability
-hierarchy; performance measurement as part of every network function in ETSI
-NFV and 3GPP management), and because the lakehouse exports its measurements.
-
 ## Tech Stack
 
 | Layer | Tool |
