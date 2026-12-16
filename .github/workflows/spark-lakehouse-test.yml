@@ -74,11 +74,16 @@ jobs:
             docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --topic $t --partitions 3
           done
 
+      # Round robin: message 1 to partition 0, 2 to 1, 3 to 2, ... so every
+      # partition advances through event time at the same pace. With the default
+      # (sticky) partitioner one partition can be seconds ahead of another, and
+      # its messages then arrive behind the 5 s CI watermark and are left out.
       - name: Produce 2 x 10000 egress-shaped messages
         run: |
           for c in sfc1 sfc2; do
             python pipeline/spark/tests/make_messages.py $c 10000 |
-              docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic $c-egress
+              docker exec -i kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic $c-egress \
+                --producer-property partitioner.class=org.apache.kafka.clients.producer.RoundRobinPartitioner
           done
 
       - name: Run the lakehouse job once, then again (restart with no new data)
