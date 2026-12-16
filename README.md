@@ -37,7 +37,7 @@ conntrack (firewalls, NAT), Snort 3 (DPI), AES-256-GCM and Brotli.
 
 | Node | Role |
 |------|------|
-| master | Kubernetes control plane |
+| master | Kubernetes control plane, Prometheus, Grafana |
 | worker-1 … worker-6 | One VNF each: Firewall-1, Firewall-2, DPI, Encryption, Compression, NAT |
 | tool-node-1 | IoT server, Spark lakehouse application, ArgoCD, Kafka UI, Strimzi operator |
 | edge-node | IoT simulator, Kafka broker |
@@ -50,8 +50,8 @@ conntrack (firewalls, NAT), Snort 3 (DPI), AES-256-GCM and Brotli.
 | 1 | Kafka + IoT simulator ("data flows") | ✅ Complete | [phase-1](docs/phases/phase-1-kafka.md) |
 | 2 | VNF service chains ("data is processed") | ✅ Complete | [phase-2](docs/phases/phase-2-vnfs.md) |
 | 3 | Lakehouse: Spark Structured Streaming + Delta Lake ("data is stored") | ✅ Complete | [phase-3](docs/phases/phase-3-lakehouse.md) |
-| 4 | Prometheus + Grafana, 1 s resource measurements ("data is watched") | ⏳ Next | |
-| 5 | dbt + orchestration, Databricks ("data is clean") | ⏳ Pending | |
+| 4 | Prometheus + Grafana, 1 s resource measurements ("data is watched") | ✅ Complete | [phase-4](docs/phases/phase-4-monitoring.md) |
+| 5 | dbt + orchestration, Databricks ("data is clean") | ⏳ Next | |
 | 6 | Data quality ("data is trusted") | ⏳ Pending | |
 | 7 | CI/CD + IaC, Helm profiles ("anyone can run it") | ⏳ Pending | |
 
@@ -65,7 +65,7 @@ conntrack (firewalls, NAT), Snort 3 (DPI), AES-256-GCM and Brotli.
 | Network functions | nftables, conntrack, Snort 3 |
 | Stream processing | Apache Spark Structured Streaming |
 | Table format | Delta Lake |
-| Monitoring | Prometheus + Grafana (Phase 4) |
+| Monitoring | Prometheus + Grafana, cAdvisor (1 s), node-exporter |
 | Analytics | Databricks Free Edition, dbt (Phase 5) |
 | CI/CD | GitHub Actions |
 | IaC | Terraform + Ansible + Helm (Phase 7) |
