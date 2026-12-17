@@ -54,7 +54,7 @@ them to get one value per VNF.
 | `vnf_messages_dropped_total` | Messages dropped by the VNF, labelled by `reason`: decode_error, queue_full, filtered, processing_error, send_error (the kernel refused to send to the next hop). | core | Q A R X | yes |
 | `vnf_udp_in_datagrams_total` | UDP datagrams the kernel delivered to the VNF socket. | core | S Q A R | errors |
 | `vnf_udp_rcvbuf_errors_total` | UDP datagrams the kernel dropped because the socket receive buffer was full (silent loss). | core | S Q A R | errors |
-| `vnf_queue_depth` | Memory held by datagrams waiting in the kernel receive buffers of the VNF input sockets (bytes, including kernel overhead per datagram); shows how full the VNF is. Reported by worker 0. | core | S A Q |  |
+| `vnf_queue_depth` | Memory held by datagrams waiting in the kernel receive buffers of the VNF input sockets (bytes, including kernel overhead per datagram); shows how full the VNF is. Reported by worker 0. | core | S A Q | yes |
 | `vnf_processing_delay_seconds` | Time a message spends inside the VNF, from receive to send (histogram). | core | F S Q R D | mean, p95 |
 | `vnf_packet_delay_variation_seconds` | Delay variation between consecutive messages, |D(n) − D(n−1)| as in RFC 3550 (histogram). | extended | Q A |  |
 | `vnf_active_flows` | Flows currently in the VNF connection-tracking table. | extended | F A P |  |
@@ -110,15 +110,15 @@ them to get one value per VNF.
 | `container_memory_pgscan_total` | Pages scanned by memory reclaim. | extended | A R |  |
 | `container_fs_reads_bytes_total` | Bytes read from disk. | extended | R P |  |
 | `container_fs_writes_bytes_total` | Bytes written to disk. | extended | R P |  |
-| `container_spec_cpu_quota` | CPU limit: CPU time allowed per period. | core | S P | memory limit |
-| `container_spec_cpu_period` | CPU limit: period length (limit in cores = quota / period). | core | S P | memory limit |
-| `container_spec_memory_limit_bytes` | Memory limit of the container. | core | S P | memory limit |
-| `container_network_receive_bytes_total` | Bytes received by the pod. | core | F S Q P D |  |
-| `container_network_transmit_bytes_total` | Bytes sent by the pod. | core | F S Q P D |  |
-| `container_network_receive_packets_total` | Packets received by the pod. | core | F S Q P D |  |
-| `container_network_transmit_packets_total` | Packets sent by the pod. | core | F S Q P D |  |
-| `container_network_receive_packets_dropped_total` | Received packets dropped at the pod interface. | core | F S Q P D |  |
-| `container_network_transmit_packets_dropped_total` | Outgoing packets dropped at the pod interface. | core | F S Q P D |  |
+| `container_spec_cpu_quota` | CPU limit: CPU time allowed per period. | core | S P |  |
+| `container_spec_cpu_period` | CPU limit: period length (limit in cores = quota / period). | core | S P |  |
+| `container_spec_memory_limit_bytes` | Memory limit of the container. | core | S P |  |
+| `container_network_receive_bytes_total` | Bytes received by the pod. | core | F S Q P D | yes |
+| `container_network_transmit_bytes_total` | Bytes sent by the pod. | core | F S Q P D | yes |
+| `container_network_receive_packets_total` | Packets received by the pod. | core | F S Q P D | yes |
+| `container_network_transmit_packets_total` | Packets sent by the pod. | core | F S Q P D | yes |
+| `container_network_receive_packets_dropped_total` | Received packets dropped at the pod interface. | core | F S Q P D | yes |
+| `container_network_transmit_packets_dropped_total` | Outgoing packets dropped at the pod interface. | core | F S Q P D | yes |
 
 ## 5. Node level (node-exporter, 1 s) — 28 metrics
 
@@ -157,19 +157,19 @@ them to get one value per VNF.
 
 | Metric | Explanation | Tier | Uses | Delta |
 |--------|-------------|------|------|-------|
-| `kube_deployment_spec_replicas` | Replicas requested for the deployment. | core | S |  |
-| `kube_deployment_status_replicas_available` | Replicas running and ready. | core | S |  |
-| `kube_pod_container_resource_requests` | CPU and memory requested per container (`resource` label). | core | S P |  |
-| `kube_pod_container_resource_limits` | CPU and memory limits per container (`resource` label). | core | S P |  |
+| `kube_deployment_spec_replicas` | Replicas requested for the deployment. | core | S | yes |
+| `kube_deployment_status_replicas_available` | Replicas running and ready. | core | S | yes |
+| `kube_pod_container_resource_requests` | CPU and memory requested per container (`resource` label). | core | S P | yes |
+| `kube_pod_container_resource_limits` | CPU and memory limits per container (`resource` label). | core | S P | yes |
 | `kube_pod_info` | Which node each pod runs on (placement), with pod IP. | core | P R D F |  |
-| `kube_pod_container_status_restarts_total` | Container restarts. | core | A R |  |
-| `kube_pod_container_status_last_terminated_reason` | Why the container last stopped (`reason` label, e.g. OOMKilled, Error). | core | A R |  |
+| `kube_pod_container_status_restarts_total` | Container restarts. | core | A R | restarts |
+| `kube_pod_container_status_last_terminated_reason` | Why the container last stopped (`reason` label, e.g. OOMKilled, Error). | core | A R | restarts |
 | `kube_pod_status_phase` | Pod phase (Pending, Running, Succeeded, Failed). | extended | A |  |
 | `kube_pod_status_ready` | Whether the pod passes its readiness check. | extended | A |  |
 | `kube_node_status_allocatable` | CPU and memory of a node that pods can use. | core | P S |  |
 | `kube_node_status_capacity` | Total CPU and memory of a node. | core | P S |  |
 | `kubelet_pod_start_sli_duration_seconds` | Time from pod creation to running, image pull excluded (histogram); the reaction time of scaling. | core | S |  |
-| `container_oom_events_total` | Times the OOM killer stopped a process in the container. | core | A |  |
+| `container_oom_events_total` | Times the OOM killer stopped a process in the container. | core | A | yes |
 
 ## 7. Control plane (API server, 30 s) — 2 metrics
 

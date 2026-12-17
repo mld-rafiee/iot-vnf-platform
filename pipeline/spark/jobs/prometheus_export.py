@@ -36,11 +36,22 @@ LOOKBACK = int(ENV("LOOKBACK_HOURS", "24"))
 UTC = dt.timezone.utc
 
 CAD = 'job="cadvisor-1s",namespace="vnf"'
+KSM_REQUESTS = 'kube_pod_container_resource_requests{namespace="vnf"'   # closed below with the resource
+KSM_LIMITS = 'kube_pod_container_resource_limits{namespace="vnf"'
 
 
-def from_pod(expr):
-    """cAdvisor series carry the pod name (<deployment>-<hash>-<id>); the VNF is the deployment."""
-    return f'label_replace(sum by (pod) ({expr}), "vnf", "$1", "pod", "(.+)-[a-z0-9]+-[a-z0-9]+")'
+def from_pod(expr, agg="sum"):
+    """Series with a pod label (<deployment>-<hash>-<id>) -> one series per VNF (the deployment).
+
+    While a pod is replaced, old and new pod exist for a few seconds: usage is
+    summed over them (agg="sum"); configured values take the larger (agg="max").
+    """
+    return f'{agg} by (vnf) (label_replace({expr}, "vnf", "$1", "pod", "(.+)-[a-z0-9]+-[a-z0-9]+"))'
+
+
+def from_deployment(expr):
+    """kube-state-metrics deployment series -> one series per VNF."""
+    return f'max by (vnf) (label_replace({expr}, "vnf", "$1", "deployment", "(.+)"))'
 
 
 def from_worker(expr, by="vnf"):
@@ -54,7 +65,7 @@ MEASUREMENTS = {
     "cpu_throttled_share": f"{from_pod(f'irate(container_cpu_cfs_throttled_periods_total{{{CAD}}}[5s])')}"
                            f" / on (vnf) {from_pod(f'irate(container_cpu_cfs_periods_total{{{CAD}}}[5s])')}",
     "memory_working_set_bytes": from_pod(f"container_memory_working_set_bytes{{{CAD}}}"),
-    "memory_limit_bytes": from_pod('kube_pod_container_resource_limits{namespace="vnf",resource="memory"}'),
+    "memory_limit_bytes": from_pod(f'{KSM_LIMITS},resource="memory"}}', "max"),
     "messages_per_s": from_worker("irate(vnf_messages_processed_total[5s])"),
     "dropped_per_s": from_worker("irate(vnf_messages_dropped_total[5s])"),
     "ingress_bytes_per_s": from_worker("irate(vnf_bytes_ingress_total[5s])"),
@@ -64,6 +75,24 @@ MEASUREMENTS = {
                                f" / on (vnf) {from_worker('rate(vnf_processing_delay_seconds_count[10s])')}",
     "processing_delay_p95_s": "histogram_quantile(0.95, "
                               + from_worker("rate(vnf_processing_delay_seconds_bucket[10s])", by="vnf, le") + ")",
+    # Added 2026-12: saturation, per-pod network, configuration and restarts.
+    # Older hours have null in these columns.
+    "queue_depth_bytes": from_worker("vnf_queue_depth"),
+    "net_rx_bytes_per_s": from_pod(f"irate(container_network_receive_bytes_total{{{CAD}}}[5s])"),
+    "net_tx_bytes_per_s": from_pod(f"irate(container_network_transmit_bytes_total{{{CAD}}}[5s])"),
+    "net_rx_packets_per_s": from_pod(f"irate(container_network_receive_packets_total{{{CAD}}}[5s])"),
+    "net_tx_packets_per_s": from_pod(f"irate(container_network_transmit_packets_total{{{CAD}}}[5s])"),
+    "net_rx_dropped_per_s": from_pod(f"irate(container_network_receive_packets_dropped_total{{{CAD}}}[5s])"),
+    "net_tx_dropped_per_s": from_pod(f"irate(container_network_transmit_packets_dropped_total{{{CAD}}}[5s])"),
+    "cpu_request_cores": from_pod(f'{KSM_REQUESTS},resource="cpu"}}', "max"),
+    "cpu_limit_cores": from_pod(f'{KSM_LIMITS},resource="cpu"}}', "max"),
+    "memory_request_bytes": from_pod(f'{KSM_REQUESTS},resource="memory"}}', "max"),
+    "replicas_desired": from_deployment('kube_deployment_spec_replicas{namespace="vnf"}'),
+    "replicas_available": from_deployment('kube_deployment_status_replicas_available{namespace="vnf"}'),
+    # Cumulative per running pod (a new pod starts from 0); the change between
+    # two rows is the number of new restarts / OOM kills.
+    "restarts_total": from_pod('kube_pod_container_status_restarts_total{namespace="vnf"}'),
+    "oom_events_total": from_pod('container_oom_events_total{job="kubelet",namespace="vnf",container!="",container!="POD"}'),
 }
 COLUMNS = list(MEASUREMENTS)
 
@@ -144,6 +173,7 @@ def main():
               .withColumn("event_date", F.to_date("second")))
         cond = f"hour = TIMESTAMP '{h.strftime('%Y-%m-%d %H:%M:%S')}'"
         (df.write.format("delta").mode("overwrite").option("replaceWhere", cond)
+         .option("mergeSchema", "true")   # new columns are added to the table
          .partitionBy("event_date").save(TABLE))
         vnfs = sorted({r["vnf"] for r in rows})
         print(json.dumps({"hour": h.isoformat(), "rows": len(rows), "vnfs": vnfs}), flush=True)
