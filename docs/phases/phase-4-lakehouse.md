@@ -200,9 +200,11 @@ One row per second and VNF:
 | `restarts_total`, `oom_events_total` | kube-state-metrics, kubelet; cumulative per running pod |
 | `second`, `hour`, `event_date`, `vnf` | Keys and partition |
 
-Values Prometheus does not have for a second stay null. The columns from
-`queue_depth_bytes` on were added in December 2026 (Delta `mergeSchema`);
-hours exported before that have null there. While a pod is replaced, usage
+Values Prometheus does not have for a second stay null. The table starts at
+2026-12-17 19:00 UTC, the first hour with every column: earlier hours lacked
+the VNF queue depth and pod network and were deleted. `START_HOUR` keeps the
+export from writing them again. New columns are added with Delta
+`mergeSchema`. While a pod is replaced, usage
 is summed over the old and new pod and configured values take the larger. Measured: the first
 run exported 24 hours in 11 minutes, 21,600 rows per hour (3,600 s x 6 VNFs).
 The table is a cleaned per-second record rather than a summary, so strictly it

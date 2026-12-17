@@ -36,6 +36,8 @@ spec:
                 - {name: PROMETHEUS_URL, value: "http://kube-prometheus-stack-prometheus.monitoring.svc:9090"}
                 - {name: LAKEHOUSE_PATH, value: "/data/lakehouse"}
                 - {name: LOOKBACK_HOURS, value: "24"}
+                # first hour with every column (VNF queue depth and pod network)
+                - {name: START_HOUR, value: "2026-12-17T19"}
               resources:
                 requests: {cpu: 200m, memory: 1536Mi}
                 limits: {cpu: "1", memory: 2Gi}
