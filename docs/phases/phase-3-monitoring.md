@@ -95,11 +95,13 @@ VNF workers have 1 to 4 vCPU and their CPU is what experiments measure.
   `ServerSideApply=true`.
 - **Worker processes.** Each VNF pod runs 4 worker processes with their own
   metrics port. Their `vnf` label is `<vnf>-w0` to `<vnf>-w3`; dashboards and
-  the export strip the suffix and sum per VNF. UDP counters are per pod and
-  reported by `-w0` only.
-- **cAdvisor labels.** The PodMonitor keeps only series of a named container
-  (dropping the node's root cgroup and each pod's pause container) and
-  rewrites them to `namespace`, `pod`, `container`, `node`. Query them with
+  the export strip the suffix and sum per VNF. UDP counters and the input queue
+  depth are per pod and reported by `-w0` only.
+- **cAdvisor labels.** The PodMonitor keeps the series of named containers
+  and the network series of each pod's pause container, which holds the pod's
+  network namespace (they have `container=""`). It drops the node's root
+  cgroup and the pause container's CPU and memory, and rewrites the labels to
+  `namespace`, `pod`, `container`, `node`. Query them with
   `job="cadvisor-1s"`; the kubelet's 10 s data has the same metric names under
   `job="kubelet"`.
 - **Prometheus 3 label values.** Histogram bucket labels are written as

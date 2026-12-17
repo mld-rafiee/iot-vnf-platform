@@ -267,15 +267,26 @@ def _dpi_worker_process(
     queue_lock = threading.Lock()
     BATCH_SIZE, BATCH_TIMEOUT = 100, 0.010
 
+    # A datagram the kernel refuses to send is a dropped message.
+    m_send_errors = metrics.messages_dropped.labels(
+        vnf=f"{vnf_name}-w{worker_id}", reason="send_error"
+    )
+
+    def _send_all(sock, pkts, addr):
+        for p in pkts:
+            try:
+                sock.sendto(p, addr)
+            except OSError as e:
+                log.error(f"UDP send error: {e}")
+                m_send_errors.inc()
+
     def flush_sfc1():
         pkts = list(sfc1_queue); sfc1_queue.clear()
-        for p in pkts:
-            sfc1_sock.sendto(p, (hop["sfc1"] or sfc1_host, sfc1_port))
+        _send_all(sfc1_sock, pkts, (hop["sfc1"] or sfc1_host, sfc1_port))
 
     def flush_sfc2():
         pkts = list(sfc2_queue); sfc2_queue.clear()
-        for p in pkts:
-            sfc2_sock.sendto(p, (hop["sfc2"] or sfc2_host, sfc2_port))
+        _send_all(sfc2_sock, pkts, (hop["sfc2"] or sfc2_host, sfc2_port))
 
     def batch_sender():
         last_resolve = time.time()
@@ -302,8 +313,8 @@ def _dpi_worker_process(
             stop_event,
         ).start()
 
-    bytes_window, bytes_window_lock = 0, threading.Lock()
-    window_start, last_delay = time.time(), None
+    last_delay = None
+    input_ports = [udp_input_sock.getsockname()[1]] if udp_input_sock else []
 
     _lbl = f"{vnf_name}-w{worker_id}"
     m_bytes_ingress = metrics.bytes_ingress.labels(vnf=_lbl)
@@ -315,7 +326,7 @@ def _dpi_worker_process(
     m_packet_delay_variation = metrics.packet_delay_variation.labels(vnf=_lbl)
 
     def process_one(raw_bytes):
-        nonlocal bytes_window, last_delay
+        nonlocal last_delay
 
         try:
             message = json.loads(raw_bytes.decode("utf-8"))
@@ -361,24 +372,16 @@ def _dpi_worker_process(
         m_bytes_egress.inc(len(out_bytes))
         m_packets_egress.inc()
         m_messages_processed.inc()
-        with bytes_window_lock:
-            bytes_window += len(out_bytes)
 
     def metrics_loop():
-        nonlocal bytes_window, window_start
         while not stop_event.is_set():
             time.sleep(1.0)
-            now = time.time()
-            with bytes_window_lock:
-                snap, bytes_window = bytes_window, 0
-            elapsed = now - window_start
-            window_start = now
-            mbps = (snap * 8) / (elapsed * 1_000_000) if elapsed > 0 else 0.0
-            metrics.throughput_mbps.labels(vnf=_lbl).set(mbps)
             metrics.update_uptime()
             metrics.update_memory_stats(mem)
-            if worker_id == 0:
-                metrics.update_udp_stats()   # pod-level counters: report once
+            if worker_id == 0:   # pod-level kernel counters: report once
+                metrics.update_udp_stats()
+                if input_ports:
+                    metrics.update_queue_depth(input_ports)
 
     threading.Thread(target=metrics_loop, daemon=True).start()
 
