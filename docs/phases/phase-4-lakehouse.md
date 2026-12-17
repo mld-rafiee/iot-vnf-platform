@@ -14,7 +14,7 @@ IoT server ──► Kafka (sfc1-egress, sfc2-egress, 1 hour retention)
                   │
                   ▼
           lakehouse-ingest (Spark 4.1.1, namespace lakehouse)
-             ├── bronze/kafka_events_sample   1 in 100 raw records
+             ├── bronze/kafka_events_sample   1 in 1,000 raw records
              ├── gold/chain_delay_1s          every message, per second
              └── gold/vnf_hop_1s              every message, per second
                   │
@@ -58,12 +58,12 @@ The tables are organised in **medallion layers**:
 
 At the measured rate (about 6,000 to 7,000 messages per second on the two
 egress topics), storing every raw message grew by **5.3 GB per hour**. The
-volume is 18 GB. Network monitoring solves the same problem with sampling:
+volume is 20 GB (18 GB usable). Network monitoring solves the same problem with sampling:
 sFlow on a switch counts every packet but exports only a sample of them. This
 phase does the same:
 
 - every message is **counted** in the per-second gold tables
-- one message in 100 is **kept whole** in bronze
+- one message in 1,000 is **kept whole** in bronze
 
 ### Event time and watermarks
 
@@ -126,9 +126,9 @@ restart continues where the last commit ended, without loss or duplicates.
 
 | Setting | Value | Meaning |
 |---------|-------|---------|
-| `TRIGGER` | 30 seconds | A micro-batch every 30 s |
-| `MAX_OFFSETS_PER_TRIGGER` | 1,000,000 | Upper bound of records per micro-batch |
-| `SAMPLE_RATE` | 100 | Bronze keeps 1 in 100 records |
+| `TRIGGER` | 5 minutes | A micro-batch every 5 min |
+| `MAX_OFFSETS_PER_TRIGGER` | 5,000,000 | Upper bound of records per micro-batch |
+| `SAMPLE_RATE` | 1000 | Bronze keeps 1 in 1,000 records |
 | `WATERMARK` | 30 seconds | Late-arrival allowance for the gold windows |
 | `STARTING_OFFSETS` | latest | First start only; later starts use the checkpoints |
 | `SPARK_MASTER` | local[2] | Spark in one process with 2 cores |
@@ -167,13 +167,33 @@ is owned by `185:185`.
 
 ### Measured growth
 
+With the first settings (a micro-batch every 30 s, bronze 1 in 100), measured
+over 10 hours at 6,000 to 7,000 messages per second:
+
 | Table | Growth |
 |-------|--------|
 | Bronze sample | about 39 MB per hour |
 | Gold (both tables) | about 14 MB per hour |
-| Total | about 1.3 GB per day; the 18 GB volume holds about 14 days |
 
-Measured over 10 hours at 6,000 to 7,000 messages per second.
+That counted only the data. After four days the Delta log had grown larger
+than the gold data:
+
+| Table | Data | Delta log (`_delta_log`) |
+|-------|------|--------------------------|
+| Bronze sample | 3.8 GB | 2.1 GB |
+| `chain_delay_1s` | 375 MB | 2.3 GB |
+| `vnf_hop_1s` | 308 MB | 2.4 GB |
+
+Every commit (2,880 a day per table at 30 s) adds a log file, every 10th
+commit a checkpoint that lists all data files of the table, and Delta keeps
+the log 30 days by default. The log only serves time travel, which is not
+used. The settings were therefore changed on 2026-12-17 and the tables
+restarted empty:
+
+- a micro-batch every 5 minutes: 10 times fewer commits and files;
+- the log kept 1 day (`delta.logRetentionDuration`, set for new tables);
+- bronze 1 in 1,000, so that one month fits the 20 GB volume: about 3 GB
+  bronze, 10 GB gold delays and 1 GB of 1 s measurements.
 
 ---
 
@@ -241,7 +261,7 @@ Two faults found while running this phase are fixed in
 |------|-----------|---------|-----|-------------------|
 | Spark deployment | A Spark cluster (Databricks, Spark on Kubernetes, YARN) | One pod, local mode, 2 cores | One node with spare capacity | Throughput limited to one pod; at the current rate it uses its full 2-core limit |
 | Table storage | Object storage (S3, ADLS), replicated | One local volume on one node, no replication | No object store in the testbed | Losing the volume loses the tables |
-| Raw data | Bronze keeps every record | Bronze keeps 1 in 100 | Full rate grew 5.3 GB/h on an 18 GB volume | Per-message analysis only on the sample; counts and delay statistics cover every message |
+| Raw data | Bronze keeps every record | Bronze keeps 1 in 1,000 | Full rate grew 5.3 GB/h on a 20 GB volume; 1 in 100 would be about 28 GB per month | Per-message analysis only on the sample; counts and delay statistics cover every message |
 | Silver layer | Cleaned per-record table | Not stored | Same disk budget | Parsing and validation happen inside the gold queries |
 | Late data | Watermark chosen per use case | 30 s | Messages arrive within seconds | Messages later than 30 s are left out of their window |
 | Cross-node delays | Hardware timestamps or PTP | `transit_*` and `chain_delay` use clocks on two nodes, synchronised by NTP | No PTP in the cloud | About 1 ms uncertainty; `processing_*` is unaffected |

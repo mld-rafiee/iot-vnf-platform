@@ -7,6 +7,8 @@
 # experiments measure, so monitoring must not compete there.
 
 prometheus:
+  serviceMonitor:
+    selfMonitor: false            # see "What Prometheus stores" at the end
   prometheusSpec:
     nodeSelector: &master_node
       kubernetes.io/hostname: master
@@ -40,6 +42,8 @@ prometheus:
               volume: prometheus
 
 prometheusOperator:
+  serviceMonitor:
+    selfMonitor: false            # see "What Prometheus stores" at the end
   nodeSelector: *master_node
   tolerations: *master_toleration
   admissionWebhooks:
@@ -50,6 +54,13 @@ prometheusOperator:
 kube-state-metrics:
   nodeSelector: *master_node
   tolerations: *master_toleration
+  prometheus:
+    monitor:
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: '(kube_deployment_spec_replicas|kube_deployment_status_replicas_available|kube_node_status_allocatable|kube_node_status_capacity|kube_pod_container_resource_limits|kube_pod_container_resource_requests|kube_pod_container_status_last_terminated_reason|kube_pod_container_status_restarts_total|kube_pod_info|kube_pod_status_phase|kube_pod_status_ready)(_bucket|_sum|_count)?'
+          action: keep
+
 
 grafana:
   nodeSelector: *master_node
@@ -61,6 +72,9 @@ grafana:
     existingSecret: grafana-admin
   persistence:
     enabled: false                # dashboards come from git (sidecar), not the UI
+  defaultDashboardsEnabled: false # the chart's dashboards need metrics that are dropped
+  serviceMonitor:
+    enabled: false                # Grafana's own metrics are not stored
 
 # Node measurements every second on every node (DaemonSet; the chart's default
 # tolerations let it run on master too).
@@ -69,13 +83,44 @@ prometheus-node-exporter:
     monitor:
       interval: 1s
       scrapeTimeout: 1s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: '(node_cpu_seconds_total|node_disk_io_time_seconds_total|node_disk_read_bytes_total|node_disk_written_bytes_total|node_load1|node_load5|node_memory_MemAvailable_bytes|node_memory_MemTotal_bytes|node_netstat_Udp_InErrors|node_netstat_Udp_NoPorts|node_netstat_Udp_RcvbufErrors|node_network_receive_bytes_total|node_network_receive_drop_total|node_network_receive_errs_total|node_network_receive_packets_total|node_network_transmit_bytes_total|node_network_transmit_packets_total|node_nf_conntrack_entries|node_nf_conntrack_entries_limit|node_pressure_cpu_waiting_seconds_total|node_pressure_io_stalled_seconds_total|node_pressure_io_waiting_seconds_total|node_pressure_memory_stalled_seconds_total|node_pressure_memory_waiting_seconds_total|node_softnet_dropped_total|node_softnet_times_squeezed_total|node_timex_offset_seconds|node_timex_sync_status)(_bucket|_sum|_count)?'
+          action: keep
+
   resources:
     requests: {cpu: 20m, memory: 32Mi}
     limits: {cpu: 200m, memory: 128Mi}
 
 # kubelet's built-in cAdvisor updates every 10 to 15 s (chart default
 # cAdvisorInterval: 10s); 1 s container data comes from the standalone cAdvisor
-# DaemonSet (next step).
+# DaemonSet. From kubelet only the OOM events (not in the standalone cAdvisor)
+# and the pod start time are kept.
+kubelet:
+  serviceMonitor:
+    probes: false
+    cAdvisorMetricRelabelings:
+      - sourceLabels: [__name__]
+        regex: '(container_oom_events_total)(_bucket|_sum|_count)?'
+        action: keep
+    metricRelabelings:
+      - sourceLabels: [__name__]
+        regex: '(kubelet_pod_start_sli_duration_seconds)(_bucket|_sum|_count)?'
+        action: keep
+
+kubeApiServer:
+  serviceMonitor:
+    metricRelabelings:
+      - sourceLabels: [__name__]
+        regex: '(apiserver_request_duration_seconds|etcd_request_duration_seconds)(_bucket|_sum|_count)?'
+        action: keep
+      # the chart's default: drop most etcd/API server histogram buckets (keeps le="1.0")
+      - action: drop
+        regex: (etcd_request|apiserver_request)_duration_seconds_bucket;(0\.15|0\.2|0\.3|0\.35|0\.4|0\.45|0\.6|0\.7|0\.8|0\.9|1\.25|1\.5|1\.75|2|3|3\.5|4|4\.5|6|7|8|9|15|20|40|45|50)(\.0)?
+        sourceLabels: [__name__, le]
+
+coreDns:
+  enabled: false
 
 # kubeadm binds these components to 127.0.0.1, so Prometheus cannot reach
 # them and their alerts would fire permanently. Not part of the experiments.
@@ -88,6 +133,14 @@ kubeEtcd:
 kubeProxy:
   enabled: false
 
-# No receiver (mail, chat) configured yet; alerts are visible in Prometheus.
 alertmanager:
   enabled: false
+
+# What Prometheus stores: only the 101 performance metrics of
+# docs/measurement-catalog.md (keep rules above and in k8s/monitoring/), which
+# include every metric the dashboards and the export use. Not stored: Grafana,
+# Prometheus, operator and CoreDNS self-monitoring, kubelet probes, and the
+# rest of the kubelet, API server, kube-state-metrics and node-exporter
+# metrics. The chart's rules and dashboards need those, so they are off.
+defaultRules:
+  create: false

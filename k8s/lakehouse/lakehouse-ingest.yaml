@@ -55,9 +55,11 @@ spec:
             - {name: KAFKA_BOOTSTRAP, value: "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092"}
             - {name: KAFKA_TOPICS, value: "sfc1-egress,sfc2-egress"}
             - {name: STARTING_OFFSETS, value: "latest"}
-            - {name: TRIGGER, value: "30 seconds"}
-            - {name: MAX_OFFSETS_PER_TRIGGER, value: "1000000"}
-            - {name: SAMPLE_RATE, value: "100"}
+            # 5 min: 10x fewer Delta commits, files and log checkpoints than 30 s
+            - {name: TRIGGER, value: "5 minutes"}
+            - {name: MAX_OFFSETS_PER_TRIGGER, value: "5000000"}
+            # 1 in 1000: about 3 GB of bronze per month (1 in 100 was about 28 GB)
+            - {name: SAMPLE_RATE, value: "1000"}
             - {name: WATERMARK, value: "30 seconds"}
             - {name: SPARK_MASTER, value: "local[2]"}
             - {name: LAKEHOUSE_PATH, value: "/data/lakehouse"}

@@ -31,9 +31,9 @@ Settings (environment, defaults in brackets):
   KAFKA_BOOTSTRAP     [iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092]
   KAFKA_TOPICS        [sfc1-egress,sfc2-egress]
   STARTING_OFFSETS    [latest]      first start only; later starts use the checkpoints
-  MAX_OFFSETS_PER_TRIGGER [1000000] upper bound per micro-batch and query
-  TRIGGER             [30 seconds]  "once" = process what is there and stop
-  SAMPLE_RATE         [100]         keep 1 of this many records in bronze
+  MAX_OFFSETS_PER_TRIGGER [5000000] upper bound per micro-batch and query
+  TRIGGER             [5 minutes]   "once" = process what is there and stop
+  SAMPLE_RATE         [1000]        keep 1 of this many records in bronze
   WATERMARK           [30 seconds]
   LAKEHOUSE_PATH      [/data/lakehouse]
   SPARK_MASTER        [local[2]]
@@ -51,9 +51,9 @@ ENV = os.environ.get
 BOOTSTRAP = ENV("KAFKA_BOOTSTRAP", "iot-kafka-kafka-bootstrap.kafka.svc.cluster.local:9092")
 TOPICS = ENV("KAFKA_TOPICS", "sfc1-egress,sfc2-egress")
 STARTING = ENV("STARTING_OFFSETS", "latest")
-MAX_OFFSETS = ENV("MAX_OFFSETS_PER_TRIGGER", "1000000")
-TRIGGER = ENV("TRIGGER", "30 seconds")
-SAMPLE_RATE = int(ENV("SAMPLE_RATE", "100"))
+MAX_OFFSETS = ENV("MAX_OFFSETS_PER_TRIGGER", "5000000")
+TRIGGER = ENV("TRIGGER", "5 minutes")
+SAMPLE_RATE = int(ENV("SAMPLE_RATE", "1000"))
 WATERMARK = ENV("WATERMARK", "30 seconds")
 ROOT = ENV("LAKEHOUSE_PATH", "/data/lakehouse")
 
@@ -86,6 +86,10 @@ def spark_session() -> SparkSession:
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
         .config("spark.sql.shuffle.partitions", "2")
         .config("spark.sql.parquet.compression.codec", "zstd")
+        # Every commit adds a log file, and every 10th a checkpoint listing all
+        # data files; Delta keeps them 30 days by default. The log only serves
+        # time travel, which is not used, so new tables keep it 1 day.
+        .config("spark.databricks.delta.properties.defaults.logRetentionDuration", "interval 1 days")
         .getOrCreate()
     )
 
