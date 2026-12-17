@@ -226,12 +226,6 @@ class EncryptionVNF(BaseVNF):
             vnf=self.vnf_name
         ).inc(bytes_after)
 
-        # Overhead ratio: AES-GCM adds exactly 16 bytes (tag) per message
-        overhead_ratio = bytes_after / bytes_before if bytes_before > 0 else 1.0
-        self.metrics.enc_overhead_ratio.labels(
-            vnf=self.vnf_name
-        ).set(overhead_ratio)
-
         # Replace plaintext value with encrypted payload
         # Keep all other fields intact for routing and monitoring
         message["value"]         = enc_result["ciphertext_hex"]

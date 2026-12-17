@@ -279,14 +279,6 @@ class VNFMetrics:
             ["vnf"],
         )
 
-        # Encryption overhead ratio gauge
-        self.enc_overhead_ratio = Gauge(
-            "vnf_enc_overhead_ratio",
-            "Current encryption size overhead ratio (after/before). "
-            "AES-GCM adds 16-byte tag per message so ratio > 1.0.",
-            ["vnf"],
-        )
-
         # ── Compression-specific metrics ────────────────────────────────────
 
         # Brotli compression duration

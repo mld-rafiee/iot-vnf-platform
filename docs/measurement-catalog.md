@@ -2,7 +2,7 @@
 
 Prometheus on this platform collects about 2,900 metric names. Most describe
 Kubernetes, Prometheus and Grafana themselves. This catalog lists the
-**102 performance metrics** that matter for research on virtualised
+**101 performance metrics** that matter for research on virtualised
 network functions (VNFs) and service function chains (SFCs), with an
 explanation of each.
 
@@ -34,13 +34,13 @@ them to get one value per VNF.
 | Level | Metrics |
 |-------|---------|
 | VNF level, generic (VNF exporter, 1 s) | 13 |
-| VNF level, function-specific (VNF exporter, 1 s) | 17 |
+| VNF level, function-specific (VNF exporter, 1 s) | 16 |
 | Chain level (IoT server, 1 s) | 3 |
 | Container level (cAdvisor, 1 s) | 26 |
 | Node level (node-exporter, 1 s) | 28 |
 | Orchestration (kube-state-metrics, 30 s; kubelet, 10 s) | 13 |
 | Control plane (API server, 30 s) | 2 |
-| **Total** | **102** |
+| **Total** | **101** |
 
 ## 1. VNF level, generic (VNF exporter, 1 s) — 13 metrics
 
@@ -60,7 +60,7 @@ them to get one value per VNF.
 | `vnf_active_flows` | Flows currently in the VNF connection-tracking table. | extended | F A P |  |
 | `vnf_packet_log_bytes` | Memory used by the VNF sliding-window packet log. | extended | F A P |  |
 
-## 2. VNF level, function-specific (VNF exporter, 1 s) — 17 metrics
+## 2. VNF level, function-specific (VNF exporter, 1 s) — 16 metrics
 
 | Metric | Explanation | Tier | Uses | Delta |
 |--------|-------------|------|------|-------|
@@ -72,7 +72,6 @@ them to get one value per VNF.
 | `vnf_dpi_sfc1_routed_total` | DPI: messages sent on to SFC1 (ENC). | extended | F S D |  |
 | `vnf_dpi_sfc2_routed_total` | DPI: messages sent on to SFC2 (NAT). | extended | F S D |  |
 | `vnf_enc_cipher_duration_seconds` | Encryption: time to encrypt one message with AES-GCM (histogram). | extended | F D |  |
-| `vnf_enc_overhead_ratio` | Encryption: encrypted size / original size of the latest message (gauge). | extended | F D |  |
 | `vnf_enc_bytes_before_total` | Encryption: bytes before encryption. | extended | F D |  |
 | `vnf_enc_bytes_after_total` | Encryption: bytes after encryption (size overhead = after / before). | extended | F D |  |
 | `vnf_comp_duration_seconds` | Compression: time to compress one message with Brotli (histogram). | extended | F D |  |
@@ -188,8 +187,8 @@ flow-control, admission, watch and cache metrics, kubelet volume, image and
 work-queue metrics, CoreDNS, client metrics, hardware sensors, and the chart's
 recording rules and alerts.
 
-**Derivable, so not collected.** Throughput, loss ratio and per-process CPU
-share follow exactly from the counters above. `vnf_uptime_seconds` is
+**Derivable, so not collected.** Throughput, loss ratio, encryption overhead
+ratio and per-process CPU share follow exactly from the counters above. `vnf_uptime_seconds` is
 exported but left out: restarts are counted by
 `kube_pod_container_status_restarts_total`.
 
