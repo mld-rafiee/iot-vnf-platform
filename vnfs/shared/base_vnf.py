@@ -270,6 +270,10 @@ def _worker_process(
         resolve_next_hop()
 
     # ── UDP batch send queue ───────────────────────────────────────────────────
+    # A datagram the kernel refuses to send is a dropped message.
+    m_send_errors = metrics.messages_dropped.labels(
+        vnf=f"{vnf_name}-w{worker_id}", reason="send_error"
+    )
     send_queue      = deque()
     send_queue_lock = threading.Lock()
 
@@ -289,6 +293,7 @@ def _worker_process(
                 )
             except Exception as e:
                 log.error(f"UDP send error: {e}")
+                m_send_errors.inc()
 
     def batch_sender_loop():
         last_resolve = time.time()
@@ -311,12 +316,9 @@ def _worker_process(
         mem      = mem,
     )
 
-    # ── Throughput + jitter tracking ───────────────────────────────────────────
-    bytes_window      = 0
-    bytes_window_lock = threading.Lock()
-    window_start      = time.time()
+    # ── Jitter tracking ────────────────────────────────────────────────────────
     last_delay        = None   # for jitter = |D(n) - D(n-1)|
-    report_time       = time.time()
+    input_ports       = [sk.getsockname()[1] for sk in udp_inputs]
 
     # Cache the labelled child metrics ONCE. Calling .labels() in the per-message
     # path costs ~1.5 us each (hash + lock) and runs 7 times per message.
@@ -330,7 +332,7 @@ def _worker_process(
     m_packet_delay_variation = metrics.packet_delay_variation.labels(vnf=_lbl)
 
     def process_one(raw_bytes: bytes, rx_ts: Optional[float] = None, src_addr=None):
-        nonlocal bytes_window, last_delay
+        nonlocal last_delay
 
         try:
             message = json.loads(raw_bytes.decode("utf-8"))
@@ -410,9 +412,7 @@ def _worker_process(
                 send_from_port(out_bytes, int(result[src_port_field]))
             except (KeyError, ValueError, OSError) as e:
                 log.error(f"send from source port failed: {e!r}")
-                metrics.messages_dropped.labels(
-                    vnf=f"{vnf_name}-w{worker_id}", reason="send_error"
-                ).inc()
+                m_send_errors.inc()
                 return
         elif udp_output:
             batch_send(out_bytes)
@@ -422,51 +422,16 @@ def _worker_process(
         m_packets_egress.inc()
         m_messages_processed.inc()
 
-        with bytes_window_lock:
-            bytes_window += out_size
-
     # ── Background metrics reporting ───────────────────────────────────────────
     def metrics_loop():
-        nonlocal bytes_window, window_start, report_time
         while not stop_event.is_set():
             time.sleep(REPORT_INTERVAL)
-            now     = time.time()
-            elapsed = now - window_start
-
-            # Throughput Mbps
-            with bytes_window_lock:
-                snap         = bytes_window
-                bytes_window = 0
-            mbps = (snap * 8) / (elapsed * 1_000_000) \
-                if elapsed > 0 else 0.0
-            metrics.throughput_mbps.labels(
-                vnf=f"{vnf_name}-w{worker_id}"
-            ).set(mbps)
-            window_start = now
-
-            # CPU utilization (self-reported)
-            try:
-                import resource
-                usage = resource.getrusage(resource.RUSAGE_SELF)
-                cpu_elapsed = now - report_time
-                cpu_used = usage.ru_utime + usage.ru_stime
-                metrics.cpu_utilization.labels(
-                    vnf=f"{vnf_name}-w{worker_id}"
-                ).set(min(100.0, (cpu_used / cpu_elapsed) * 100))
-            except Exception:
-                pass
-            report_time = now
-
-            # Uptime + memory
             metrics.update_uptime()
             metrics.update_memory_stats(mem)
-            if worker_id == 0:
-                metrics.update_udp_stats()   # pod-level counters: report once
-
-            log.info(
-                f"throughput: {mbps:.2f} Mbps | "
-                f"flows: {mem.stats()['active_flows']}"
-            )
+            if worker_id == 0:   # pod-level kernel counters: report once
+                metrics.update_udp_stats()
+                if input_ports:
+                    metrics.update_queue_depth(input_ports)
 
     threading.Thread(target=metrics_loop, daemon=True).start()
 

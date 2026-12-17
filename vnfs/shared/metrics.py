@@ -63,6 +63,21 @@ def _read_udp_counters():
         return None
 
 
+def _read_udp_rx_queue(ports):
+    """Sum of rx_queue (bytes) of the IPv4 UDP sockets bound to these ports."""
+    try:
+        total = 0
+        with open("/proc/net/udp") as f:
+            next(f)  # header
+            for line in f:
+                cols = line.split()
+                if int(cols[1].rsplit(":", 1)[1], 16) in ports:
+                    total += int(cols[4].split(":")[1], 16)
+        return total
+    except Exception:
+        return None
+
+
 class VNFMetrics:
     """
     Prometheus metrics for one VNF worker process.
@@ -144,17 +159,8 @@ class VNFMetrics:
         self.messages_dropped = Counter(
             "vnf_messages_dropped_total",
             "Total messages dropped. "
-            "reason: decode_error | queue_full | filtered | processing_error",
+            "reason: decode_error | queue_full | filtered | processing_error | send_error",
             ["vnf", "reason"],
-        )
-
-        # Packet loss ratio gauge (ETSI INF-010)
-        # Computed as: dropped / (processed + dropped) over sliding window
-        self.packet_loss_ratio = Gauge(
-            "vnf_packet_loss_ratio",
-            "Ratio of dropped to total messages (ETSI INF-010). "
-            "Updated every reporting interval.",
-            ["vnf"],
         )
 
         # Datagrams delivered to / dropped from this pod's UDP sockets.
@@ -172,18 +178,13 @@ class VNFMetrics:
             ["vnf"],
         )
 
-        # Current throughput in Mbps (rolling 1s window)
-        self.throughput_mbps = Gauge(
-            "vnf_throughput_mbps",
-            "Current throughput in Mbps (rolling 1-second window). "
-            "From paper KPI: traffic_rate_mbps.",
-            ["vnf"],
-        )
-
-        # Processing queue depth
+        # Saturation of the input: memory held by datagrams waiting in the
+        # kernel receive buffers of this VNF's UDP input sockets. When it
+        # reaches the buffer size, the kernel drops (vnf_udp_rcvbuf_errors_total).
         self.queue_depth = Gauge(
             "vnf_queue_depth",
-            "Current internal processing queue depth",
+            "Bytes in the kernel receive buffers of the VNF's UDP input sockets "
+            "(/proc/net/udp rx_queue, includes kernel overhead per datagram)",
             ["vnf"],
         )
 
@@ -201,30 +202,10 @@ class VNFMetrics:
             ["vnf"],
         )
 
-        # CPU utilization self-reported by VNF process (ETSI TST001)
-        # Uses resource.getrusage() — reports this process only
-        # Separate from K8s node-exporter which reports the whole node
-        self.cpu_utilization = Gauge(
-            "vnf_cpu_utilization_percent",
-            "VNF process CPU utilization percentage (self-reported via "
-            "resource.getrusage). Separate from node-level metrics. "
-            "ETSI TST001 Processor Utilization.",
-            ["vnf"],
-        )
-
         # Uptime in seconds
         self.uptime = Gauge(
             "vnf_uptime_seconds",
             "Seconds since this VNF worker process started",
-            ["vnf"],
-        )
-
-        # Network outage counter (ETSI INF-010)
-        # Incremented when VNF fails to forward a message due to network error
-        self.network_outage = Counter(
-            "vnf_network_outage_total",
-            "Number of times VNF failed to forward due to network error "
-            "(ETSI INF-010 Network Outage)",
             ["vnf"],
         )
 
@@ -244,25 +225,10 @@ class VNFMetrics:
             ["vnf"],
         )
 
-        # Rule lookup duration — how long nftables evaluation takes
-        self.fw_rule_lookup_duration = Histogram(
-            "vnf_fw_rule_lookup_duration_seconds",
-            "Time to evaluate nftables rules for one message",
-            ["vnf"],
-            buckets=LATENCY_BUCKETS,
-        )
-
         # Stateful connection table size
         self.fw_active_connections = Gauge(
             "vnf_fw_active_connections",
             "Number of active stateful connections in firewall table",
-            ["vnf"],
-        )
-
-        # SYN flood protection triggers
-        self.fw_syn_flood_detected = Counter(
-            "vnf_fw_syn_flood_detected_total",
-            "Number of SYN flood protection triggers",
             ["vnf"],
         )
 
@@ -274,21 +240,6 @@ class VNFMetrics:
             "vnf_dpi_alerts_total",
             "Snort3 IDS alerts triggered, labelled by rule category",
             ["vnf", "category"],
-        )
-
-        # Messages passing DPI clean
-        self.dpi_clean = Counter(
-            "vnf_dpi_clean_total",
-            "Messages passing DPI inspection without alert",
-            ["vnf"],
-        )
-
-        # Snort3 inspection duration
-        self.dpi_inspection_duration = Histogram(
-            "vnf_dpi_inspection_duration_seconds",
-            "Time for Snort3 to inspect one message payload",
-            ["vnf"],
-            buckets=LATENCY_BUCKETS,
         )
 
         # Routing decisions
@@ -384,21 +335,6 @@ class VNFMetrics:
             ["vnf"],
         )
 
-        # Port pool exhaustion events
-        self.nat_port_pool_exhausted = Counter(
-            "vnf_nat_port_pool_exhausted_total",
-            "Number of times NAT port pool wrapped around (pool exhaustion)",
-            ["vnf"],
-        )
-
-        # NAT translation duration
-        self.nat_translation_duration = Histogram(
-            "vnf_nat_translation_duration_seconds",
-            "Time to perform source NAT rewrite on one message",
-            ["vnf"],
-            buckets=LATENCY_BUCKETS,
-        )
-
     # ── Server and helpers ──────────────────────────────────────────────────────
 
     def start_server(self):
@@ -428,22 +364,11 @@ class VNFMetrics:
             stats["packet_log_bytes"]
         )
 
-    def update_packet_loss_ratio(self, processed: int, dropped: int):
-        """
-        Compute and update packet loss ratio.
-        Call from background thread with sliding window counts.
-        ETSI INF-010: packet_loss_ratio = dropped / (processed + dropped)
-        """
-        total = processed + dropped
-        ratio = dropped / total if total > 0 else 0.0
-        self.packet_loss_ratio.labels(vnf=self.vnf_name).set(ratio)
-
     def update_udp_stats(self):
         """
         Update UDP loss metrics from the kernel counters of this pod's network
         namespace. All worker processes of a pod share these counters, so call
-        this from ONE worker only (worker 0). Sets vnf_packet_loss_ratio to
-        dropped / (delivered + dropped) over the last interval.
+        this from ONE worker only (worker 0).
         """
         cur = _read_udp_counters()
         if cur is None:
@@ -457,7 +382,13 @@ class VNFMetrics:
             return
         self.udp_in_datagrams.labels(vnf=self.vnf_name).inc(d_in)
         self.udp_rcvbuf_errors.labels(vnf=self.vnf_name).inc(d_err)
-        total = d_in + d_err
-        self.packet_loss_ratio.labels(vnf=self.vnf_name).set(
-            d_err / total if total else 0.0
-        )
+
+    def update_queue_depth(self, ports):
+        """
+        Set vnf_queue_depth from the receive queues of the UDP sockets bound to
+        these ports. The sockets are shared by all worker processes of a pod,
+        so call this from ONE worker only (worker 0).
+        """
+        depth = _read_udp_rx_queue(set(ports))
+        if depth is not None:
+            self.queue_depth.labels(vnf=self.vnf_name).set(depth)

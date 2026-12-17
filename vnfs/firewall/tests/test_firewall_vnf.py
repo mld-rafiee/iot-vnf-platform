@@ -8,7 +8,7 @@ namespace and check the whole path with real packets:
 
 Checks: health 200, accepted packets forwarded with an nftables hop and a
 per-message delay, dropped packets never reach Python, Prometheus shows the
-kernel counters, and the pod exits if nft cannot load the ruleset.
+kernel counters and the input queue depth, and the pod exits if nft cannot load the ruleset.
 """
 
 import fcntl
@@ -114,6 +114,14 @@ def main():
         body = http("http://127.0.0.1:8000/metrics")[1]
         lines = [l for l in body.splitlines() if l.startswith("vnf_fw_nft_rule_packets_total")]
         print("  " + "\n  ".join(lines))
+
+        qd = [l for l in body.splitlines() if l.startswith("vnf_queue_depth{")]
+        print("  " + ("\n  ".join(qd) or "no vnf_queue_depth"))
+        results["Prometheus: vnf_queue_depth reported by worker 0"] = \
+            len(qd) == 1 and float(qd[0].split()[-1]) >= 0
+        removed = ("vnf_throughput_mbps", "vnf_cpu_utilization_percent", "vnf_packet_loss_ratio",
+                   "vnf_network_outage_total")
+        results["Prometheus: removed metrics are gone"] = not any(r in body for r in removed)
 
         def val(rule):
             for l in lines:

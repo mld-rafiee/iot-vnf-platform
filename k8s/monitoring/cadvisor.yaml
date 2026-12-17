@@ -57,9 +57,11 @@ spec:
         - {name: disk, hostPath: {path: /dev/disk}}
 ---
 # Scrape every second. Rewrites cAdvisor's container labels into the usual
-# namespace / pod / container labels and adds the node name. Only series of a
-# named container are kept: the node's root cgroup (node-exporter covers it)
-# and each pod's pause (sandbox) container have no container name.
+# namespace / pod / container labels and adds the node name. Kept: series of a
+# named container, and the network series of each pod's pause (sandbox)
+# container, which holds the pod's network namespace (no container name, so
+# they get container=""). Dropped: the node's root cgroup (node-exporter
+# covers it) and the pause container's CPU and memory.
 # Note: an empty "regex" is left out by the Prometheus Operator, and Prometheus
 # then uses its default "(.*)", which matches everything; hence keep + ".+".
 # Queries: job="cadvisor-1s" (the kubelet's 10 s cAdvisor has the same metric
@@ -83,7 +85,9 @@ spec:
         - {targetLabel: job, replacement: cadvisor-1s}
         - {sourceLabels: [__meta_kubernetes_pod_node_name], targetLabel: node}
       metricRelabelings:
-        - {sourceLabels: [container_label_io_kubernetes_container_name], regex: ".+", action: keep}
+        - sourceLabels: [__name__, container_label_io_kubernetes_container_name, container_label_io_kubernetes_pod_name]
+          regex: '[^;]+;.+;.*|container_network_(receive|transmit)_(bytes|packets|packets_dropped)_total;;.+'
+          action: keep
         - {sourceLabels: [container_label_io_kubernetes_pod_namespace], targetLabel: namespace}
         - {sourceLabels: [container_label_io_kubernetes_pod_name], targetLabel: pod}
         - {sourceLabels: [container_label_io_kubernetes_container_name], targetLabel: container}
