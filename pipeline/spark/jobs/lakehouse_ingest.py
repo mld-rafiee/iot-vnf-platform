@@ -32,7 +32,7 @@ Settings (environment, defaults in brackets):
   KAFKA_TOPICS        [sfc1-egress,sfc2-egress]
   STARTING_OFFSETS    [latest]      first start only; later starts use the checkpoints
   MAX_OFFSETS_PER_TRIGGER [5000000] upper bound per micro-batch and query
-  TRIGGER             [5 minutes]   "once" = process what is there and stop
+  TRIGGER             [1 minute]    "once" = process what is there and stop
   SAMPLE_RATE         [1000]        keep 1 of this many records in bronze
   WATERMARK           [30 seconds]
   LAKEHOUSE_PATH      [/data/lakehouse]
@@ -52,7 +52,7 @@ BOOTSTRAP = ENV("KAFKA_BOOTSTRAP", "iot-kafka-kafka-bootstrap.kafka.svc.cluster.
 TOPICS = ENV("KAFKA_TOPICS", "sfc1-egress,sfc2-egress")
 STARTING = ENV("STARTING_OFFSETS", "latest")
 MAX_OFFSETS = ENV("MAX_OFFSETS_PER_TRIGGER", "5000000")
-TRIGGER = ENV("TRIGGER", "5 minutes")
+TRIGGER = ENV("TRIGGER", "1 minute")
 SAMPLE_RATE = int(ENV("SAMPLE_RATE", "1000"))
 WATERMARK = ENV("WATERMARK", "30 seconds")
 ROOT = ENV("LAKEHOUSE_PATH", "/data/lakehouse")
@@ -88,8 +88,10 @@ def spark_session() -> SparkSession:
         .config("spark.sql.parquet.compression.codec", "zstd")
         # Every commit adds a log file, and every 10th a checkpoint listing all
         # data files; Delta keeps them 30 days by default. The log only serves
-        # time travel, which is not used, so new tables keep it 1 day.
+        # time travel, which is not used, so new tables keep it 1 day and write
+        # a checkpoint every 100 commits.
         .config("spark.databricks.delta.properties.defaults.logRetentionDuration", "interval 1 days")
+        .config("spark.databricks.delta.properties.defaults.checkpointInterval", "100")
         .getOrCreate()
     )
 

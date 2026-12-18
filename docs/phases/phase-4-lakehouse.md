@@ -126,7 +126,7 @@ restart continues where the last commit ended, without loss or duplicates.
 
 | Setting | Value | Meaning |
 |---------|-------|---------|
-| `TRIGGER` | 5 minutes | A micro-batch every 5 min |
+| `TRIGGER` | 1 minute | A micro-batch every minute |
 | `MAX_OFFSETS_PER_TRIGGER` | 5,000,000 | Upper bound of records per micro-batch |
 | `SAMPLE_RATE` | 1000 | Bronze keeps 1 in 1,000 records |
 | `WATERMARK` | 30 seconds | Late-arrival allowance for the gold windows |
@@ -190,8 +190,12 @@ the log 30 days by default. The log only serves time travel, which is not
 used. The settings were therefore changed on 2026-12-17 and the tables
 restarted empty:
 
-- a micro-batch every 5 minutes: 10 times fewer commits and files;
-- the log kept 1 day (`delta.logRetentionDuration`, set for new tables);
+- a micro-batch every minute: half the commits and files. A 5-minute batch
+  was tried first and lost data: Kafka keeps only a few minutes per
+  partition (`retention.bytes`), and the batch read offsets Kafka had
+  already deleted;
+- the log kept 1 day (`delta.logRetentionDuration`) and a checkpoint every
+  100 commits instead of 10 (`delta.checkpointInterval`), set for new tables;
 - bronze 1 in 1,000, so that one month fits the 20 GB volume: about 3 GB
   bronze, 10 GB gold delays and 1 GB of 1 s measurements.
 
