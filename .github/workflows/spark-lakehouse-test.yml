@@ -133,6 +133,35 @@ jobs:
             spark-lakehouse:test /opt/spark/bin/spark-submit /tests/check_prometheus_export.py 4 2>&1 | grep -v WARN | tee export.log
           { echo '### Prometheus export check'; echo '```'; cat export.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Unit tests of the Databricks push (no Spark)
+        run: |
+          set -o pipefail
+          python -m pytest -v pipeline/spark/tests/test_databricks_push.py 2>&1 | tee push-unit.log
+          { echo '### Databricks push unit tests'; echo '```'; grep -E "PASSED|FAILED|passed|failed" push-unit.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Databricks push (fake Files API; a rerun must upload nothing)
+        run: |
+          set -o pipefail
+          mkdir -p dbx && chmod 777 dbx
+          docker run -d --name fakedbx --network lake -v "$PWD/dbx:/dbx" -v "$PWD/pipeline/spark/tests:/tests:ro" \
+            spark-lakehouse:test python3 /tests/fake_databricks.py 8080 /dbx
+          sleep 2
+          push_job() {
+            docker run --rm --network lake -v "$PWD/lake:/data" \
+              -e DATABRICKS_HOST=http://fakedbx:8080 -e DATABRICKS_TOKEN=test-token \
+              -e SETTLE_MINUTES=-1440 \
+              spark-lakehouse:test /opt/spark/bin/spark-submit /opt/jobs/databricks_push.py 2>&1 | grep '^{'
+          }
+          push_job | tee push1.log            # SETTLE_MINUTES=-1440: also the current hour
+          push_job | tee push2.log
+          pushed=$(grep -c '"bytes"' push1.log)
+          files=$(find dbx -name '*.parquet' | wc -l)
+          tables=$(grep -c '"to_push"' push1.log)
+          again=$(grep -c '"bytes"' push2.log || true)
+          echo "tables=$tables pushed=$pushed files=$files second_run_pushed=$again" | tee push.log
+          { echo '### Databricks push'; echo '```'; cat push1.log push.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$tables" = 3 ] && [ "$pushed" -gt 0 ] && [ "$pushed" = "$files" ] && [ "$again" = 0 ]
+
       - name: Push the image
         if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/phase/')
         run: |
