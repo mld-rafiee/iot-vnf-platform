@@ -71,7 +71,10 @@ MEASUREMENTS = {
     "memory_working_set_bytes": from_pod(f"container_memory_working_set_bytes{{{CAD}}}"),
     "memory_limit_bytes": from_pod(f'{KSM_LIMITS},resource="memory"}}', "max"),
     "messages_per_s": from_worker("irate(vnf_messages_processed_total[5s])"),
-    "dropped_per_s": from_worker("irate(vnf_messages_dropped_total[5s])"),
+    # A VNF has no drop counter until its first drop: 0 for every second it
+    # processed messages, so "no drops" is 0, not null.
+    "dropped_per_s": from_worker("irate(vnf_messages_dropped_total[5s])")
+                     + " or 0 * " + from_worker("irate(vnf_messages_processed_total[5s])"),
     "ingress_bytes_per_s": from_worker("irate(vnf_bytes_ingress_total[5s])"),
     "egress_bytes_per_s": from_worker("irate(vnf_bytes_egress_total[5s])"),
     "udp_rcvbuf_errors_per_s": from_worker("irate(vnf_udp_rcvbuf_errors_total[5s])"),
