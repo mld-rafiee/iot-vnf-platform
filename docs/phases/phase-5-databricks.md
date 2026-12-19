@@ -14,7 +14,7 @@ be.
 |------|------|--------|
 | 1 | Databricks schema, volume and token | done |
 | 2 | Push every 6 hours (CronJob `databricks-push`) | done |
-| 3 | dbt models and tests | |
+| 3 | dbt models and tests (`dbt/`) | done |
 | 4 | Databricks Job: load and dbt after each push | |
 
 ## Why push, and why every 6 hours
@@ -82,3 +82,35 @@ Run it once by hand:
 kubectl -n lakehouse create job --from=cronjob/databricks-push databricks-push-manual
 kubectl -n lakehouse logs -f job/databricks-push-manual | grep '^{'
 ```
+
+## Step 3: dbt
+
+The dbt project is in `dbt/` (dbt-databricks 1.13.2, checked with `dbt parse`).
+
+```
+landing files (Parquet, per hour)
+   │ dbt run-operation load_raw    COPY INTO; loads each file once
+   ▼
+raw_vnf_measurements_1s, raw_chain_delay_1s, raw_vnf_hop_1s        (tables)
+   │ staging models: drop duplicates, split percentile arrays
+   ▼
+stg_vnf_measurements, stg_chain_delay, stg_vnf_hop                  (views)
+   │ mart model: join, incremental (only new seconds)
+   ▼
+fct_vnf_second       one row per VNF and second: 25 performance metrics
+                     + hop delays of the messages that passed the VNF
+```
+
+All tables are in `workspace.iot_vnf`. In `fct_vnf_second` the DPI's hop
+values are combined over its two chains: means weighted by messages, maxima
+as the larger. Percentiles cannot be combined that way; the VNF's p95 is
+`processing_delay_p95_s` from Prometheus.
+
+Tests (`dbt build` runs them after the models):
+
+| Test | Rule |
+|------|------|
+| `not_null`, `accepted_values` | `vnf` is one of the six VNFs; `second` is set |
+| `fct_vnf_second_unique` | one row per VNF and second |
+| `fct_vnf_second_complete_hours` | 3,600 seconds per VNF and hour |
+| `fct_vnf_second_non_negative` | no negative resource, traffic or delay values |
