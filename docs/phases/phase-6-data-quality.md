@@ -1,6 +1,6 @@
 # Phase 6: Data quality (real-time)
 
-## Status: In progress
+## Status: Complete ✅
 
 ## Overview
 
@@ -146,6 +146,9 @@ kubectl -n vnf rollout status deploy nat
 ```
 
 After about 30 s the query above prints nothing.
+
+Result (2026-12-19): with the NAT at 0 replicas, `VNFMissing` fired and no
+other alert; after ArgoCD restored the NAT, no alert was firing.
 
 ## Files
 
