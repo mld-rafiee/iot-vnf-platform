@@ -1,0 +1,51 @@
+# Phase 6: real-time data quality. Prometheus checks the live data every 5 s
+# and raises an alert when it cannot be trusted (docs/phases/phase-6-data-quality.md).
+# Alerts are shown in the Prometheus UI (Alerts) and stored as the metric
+# ALERTS{alertstate="firing"}; scaling agents should not act on a VNF while an
+# alert for it fires. No notifications (Alertmanager is off).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: data-quality
+  namespace: monitoring
+spec:
+  groups:
+    - name: data-quality
+      interval: 5s
+      rules:
+        # A scrape target (a VNF worker process, the IoT server, cAdvisor,
+        # node-exporter, ...) cannot be scraped: its series stop.
+        - alert: ScrapeTargetDown
+          expr: up == 0
+          for: 5s
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.job }} {{ $labels.instance }} cannot be scraped"
+
+        # A whole VNF reports nothing (all its worker processes are gone).
+        - alert: VNFMissing
+          expr: |
+            (count(count by (vnf) (label_replace(vnf_messages_processed_total, "vnf", "$1", "vnf", "(.+)-w[0-9]+")))
+              or vector(0)) < 6
+          for: 5s
+          labels: {severity: warning}
+          annotations:
+            summary: "Only {{ $value }} of 6 VNFs report performance metrics"
+
+        # A VNF reports, but processes no messages: its data is frozen.
+        - alert: VNFNoTraffic
+          expr: |
+            sum by (vnf) (label_replace(rate(vnf_messages_processed_total[10s]), "vnf", "$1", "vnf", "(.+)-w[0-9]+")) == 0
+          for: 10s
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.vnf }} processed no messages for 10 s"
+
+        # A 1 s scrape takes almost the whole second; the next ones are late or lost.
+        - alert: ScrapeSlow
+          expr: |
+            scrape_duration_seconds{job=~"monitoring/vnfs|monitoring/iot-server|cadvisor-1s|node-exporter"} > 0.8
+          for: 10s
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.job }} {{ $labels.instance }} scrape takes {{ $value }} s of 1 s"
