@@ -40,3 +40,13 @@ def test_hours_to_export_skips_existing_and_current_hour():
 def test_queries_group_by_vnf():
     for col, q in P.MEASUREMENTS.items():
         assert '"vnf"' in q or "by (vnf" in q, col
+
+
+def test_hours_before_start_are_not_exported():
+    now = dt.datetime(2026, 12, 14, 12, 7, tzinfo=UTC)
+    P.START = dt.datetime(2026, 12, 14, 9, tzinfo=UTC)
+    try:
+        todo = P.hours_to_export(set(), now)
+    finally:
+        P.START = None
+    assert todo == [dt.datetime(2026, 12, 14, h, tzinfo=UTC) for h in (9, 10, 11)]

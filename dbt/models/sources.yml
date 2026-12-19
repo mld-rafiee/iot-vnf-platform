@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Hourly files from the lakehouse, loaded by `dbt run-operation load_raw`.
+    database: workspace
+    schema: iot_vnf
+    tables:
+      - name: raw_vnf_measurements_1s
+        description: One row per second and VNF; 25 performance metrics from Prometheus.
+      - name: raw_chain_delay_1s
+        description: Per second, chain, gateway and sensor type; delays of the delivered messages.
+      - name: raw_vnf_hop_1s
+        description: Per second, chain and VNF hop; processing and transit delay.

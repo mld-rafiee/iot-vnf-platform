@@ -1,0 +1,22 @@
+# dbt project of the IoT VNF platform (Phase 5, docs/phases/phase-5-databricks.md).
+# Builds tested tables in Databricks from the hourly Parquet files that the
+# databricks-push CronJob uploads to /Volumes/workspace/iot_vnf/landing.
+name: iot_vnf
+version: "1.0.0"
+profile: iot_vnf
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  iot_vnf:
+    +catalog: workspace
+    +schema: iot_vnf
+    staging:
+      +materialized: view        # no storage; read when the mart is built
+    marts:
+      +materialized: incremental # only new seconds are added on each run

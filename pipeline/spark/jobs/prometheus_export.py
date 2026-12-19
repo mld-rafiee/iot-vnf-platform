@@ -17,6 +17,8 @@ Settings (environment, defaults in brackets):
   PROMETHEUS_URL  [http://kube-prometheus-stack-prometheus.monitoring.svc:9090]
   LAKEHOUSE_PATH  [/data/lakehouse]
   LOOKBACK_HOURS  [24]   hours checked for gaps (Prometheus keeps 7 days)
+  START_HOUR      []     never export hours before this, e.g. 2026-12-17T19 (UTC):
+                         the first hour with every column
   HOUR            []     export only this hour, e.g. 2026-12-14T09 (UTC)
   SPARK_MASTER    [local[1]]
 """
@@ -34,6 +36,8 @@ ROOT = ENV("LAKEHOUSE_PATH", "/data/lakehouse")
 TABLE = f"{ROOT}/gold/vnf_measurements_1s"
 LOOKBACK = int(ENV("LOOKBACK_HOURS", "24"))
 UTC = dt.timezone.utc
+START = (dt.datetime.strptime(ENV("START_HOUR"), "%Y-%m-%dT%H").replace(tzinfo=UTC)
+         if ENV("START_HOUR") else None)
 
 CAD = 'job="cadvisor-1s",namespace="vnf"'
 KSM_REQUESTS = 'kube_pod_container_resource_requests{namespace="vnf"'   # closed below with the resource
@@ -67,7 +71,10 @@ MEASUREMENTS = {
     "memory_working_set_bytes": from_pod(f"container_memory_working_set_bytes{{{CAD}}}"),
     "memory_limit_bytes": from_pod(f'{KSM_LIMITS},resource="memory"}}', "max"),
     "messages_per_s": from_worker("irate(vnf_messages_processed_total[5s])"),
-    "dropped_per_s": from_worker("irate(vnf_messages_dropped_total[5s])"),
+    # A VNF has no drop counter until its first drop: 0 for every second it
+    # processed messages, so "no drops" is 0, not null.
+    "dropped_per_s": from_worker("irate(vnf_messages_dropped_total[5s])")
+                     + " or 0 * " + from_worker("irate(vnf_messages_processed_total[5s])"),
     "ingress_bytes_per_s": from_worker("irate(vnf_bytes_ingress_total[5s])"),
     "egress_bytes_per_s": from_worker("irate(vnf_bytes_egress_total[5s])"),
     "udp_rcvbuf_errors_per_s": from_worker("irate(vnf_udp_rcvbuf_errors_total[5s])"),
@@ -125,12 +132,12 @@ def fetch_hour(hour_start: dt.datetime):
 
 
 def hours_to_export(existing, now: dt.datetime, hour: str = None):
-    """Whole hours (UTC) of the last LOOKBACK hours that are not in `existing`."""
+    """Whole hours (UTC) of the last LOOKBACK hours that are not in `existing` (and not before START)."""
     if hour:
         return [dt.datetime.strptime(hour, "%Y-%m-%dT%H").replace(tzinfo=UTC)]
     last = now.replace(minute=0, second=0, microsecond=0) - dt.timedelta(hours=1)
     return [h for h in (last - dt.timedelta(hours=i) for i in range(LOOKBACK - 1, -1, -1))
-            if h not in existing]
+            if h not in existing and (START is None or h >= START)]
 
 
 def main():

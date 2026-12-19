@@ -180,8 +180,8 @@ them to get one value per VNF.
 
 ## Left out
 
-**Not relevant to VNF/SFC research.** Kept 7 days for operating the platform,
-not exported: Grafana's internal metrics, Prometheus and operator
+**Not relevant to VNF/SFC research.** Not stored (dropped at scrape time):
+Grafana's internal metrics, Prometheus and operator
 self-monitoring, Go and Python runtime metrics of each exporter, API server
 flow-control, admission, watch and cache metrics, kubelet volume, image and
 work-queue metrics, CoreDNS, client metrics, hardware sensors, and the chart's

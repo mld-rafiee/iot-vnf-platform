@@ -88,6 +88,10 @@ spec:
         - sourceLabels: [__name__, container_label_io_kubernetes_container_name, container_label_io_kubernetes_pod_name]
           regex: '[^;]+;.+;.*|container_network_(receive|transmit)_(bytes|packets|packets_dropped)_total;;.+'
           action: keep
+        # only the container metrics of docs/measurement-catalog.md
+        - sourceLabels: [__name__]
+          regex: '(container_cpu_cfs_periods_total|container_cpu_cfs_throttled_periods_total|container_cpu_cfs_throttled_seconds_total|container_cpu_system_seconds_total|container_cpu_usage_seconds_total|container_cpu_user_seconds_total|container_fs_reads_bytes_total|container_fs_writes_bytes_total|container_memory_cache|container_memory_events_high_total|container_memory_events_max_total|container_memory_failcnt|container_memory_pgscan_total|container_memory_rss|container_memory_working_set_bytes|container_memory_workingset_refault_anon_total|container_memory_workingset_refault_file_total|container_network_receive_bytes_total|container_network_receive_packets_dropped_total|container_network_receive_packets_total|container_network_transmit_bytes_total|container_network_transmit_packets_dropped_total|container_network_transmit_packets_total|container_spec_cpu_period|container_spec_cpu_quota|container_spec_memory_limit_bytes)(_bucket|_sum|_count)?'
+          action: keep
         - {sourceLabels: [container_label_io_kubernetes_pod_namespace], targetLabel: namespace}
         - {sourceLabels: [container_label_io_kubernetes_pod_name], targetLabel: pod}
         - {sourceLabels: [container_label_io_kubernetes_container_name], targetLabel: container}

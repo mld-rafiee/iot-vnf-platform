@@ -102,8 +102,17 @@ VNF workers have 1 to 4 vCPU and their CPU is what experiments measure.
   network namespace (they have `container=""`). It drops the node's root
   cgroup and the pause container's CPU and memory, and rewrites the labels to
   `namespace`, `pod`, `container`, `node`. Query them with
-  `job="cadvisor-1s"`; the kubelet's 10 s data has the same metric names under
-  `job="kubelet"`.
+  `job="cadvisor-1s"`. From the kubelet's own cAdvisor (10 s) only
+  `container_oom_events_total` is kept.
+- **What is stored.** Only the 101 performance metrics of
+  [`docs/measurement-catalog.md`](../measurement-catalog.md), which include
+  every metric the dashboards and the export use. Each scrape job has a keep
+  rule on the metric name (chart values, `podmonitors.yaml`, `cadvisor.yaml`).
+  Not stored: the self-monitoring of Grafana, Prometheus, the operator and
+  CoreDNS, kubelet probes, Python runtime metrics of the VNFs, and the rest of
+  the kubelet, API server, kube-state-metrics and node-exporter metrics. The
+  chart's default rules and dashboards rely on those, so they are switched
+  off. Before this filter Prometheus held about 2,900 metric names.
 - **Prometheus 3 label values.** Histogram bucket labels are written as
   `le="1.0"`, not `le="1"`.
 
@@ -146,8 +155,8 @@ sudo chown 1000:2000 /mnt/prometheus
 | cAdvisor CPU per node | 0.03 to 0.11 cores |
 | node-exporter CPU per node | 0.01 to 0.04 cores |
 | Prometheus CPU | about 0.13 cores (before cAdvisor) |
-| Time series | about 73,000 |
-| Samples stored | about 13,000 per second (before cAdvisor) |
+| Time series | about 73,000 (before the keep rules) |
+| Samples stored | about 13,000 per second (before cAdvisor and the keep rules) |
 
 ---
 

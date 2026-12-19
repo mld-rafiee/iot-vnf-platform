@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: fct_vnf_second
+    description: >
+      One row per VNF and second: 25 performance metrics plus the delays of the
+      messages that passed the VNF. Hop columns are null where the lakehouse
+      has no message data for that second.
+    columns:
+      - name: vnf
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [firewall-1, firewall-2, dpi, nat, encryption, compression]
+      - name: second
+        data_tests: [not_null]
