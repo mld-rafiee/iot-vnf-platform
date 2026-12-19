@@ -51,8 +51,8 @@ conntrack (firewalls, NAT), Snort 3 (DPI), AES-256-GCM and Brotli.
 | 2 | VNF service chains ("data is processed") | ✅ Complete | [phase-2](docs/phases/phase-2-vnfs.md) |
 | 3 | Monitoring: Prometheus + Grafana, 1 s measurements ("data is watched") | ✅ Complete | [phase-3](docs/phases/phase-3-monitoring.md) |
 | 4 | Lakehouse: Spark Structured Streaming + Delta Lake ("data is stored") | ✅ Complete | [phase-4](docs/phases/phase-4-lakehouse.md) |
-| 5 | dbt + orchestration, Databricks ("data is clean") | ⏳ Next | |
-| 6 | Data quality ("data is trusted") | ⏳ Pending | |
+| 5 | Databricks + dbt: upload every 6 h, tested training table ("data is clean") | ✅ Complete | [phase-5](docs/phases/phase-5-databricks.md) |
+| 6 | Data quality ("data is trusted") | ⏳ Next | |
 | 7 | CI/CD + IaC, Helm profiles ("anyone can run it") | ⏳ Pending | |
 
 ## Tech Stack

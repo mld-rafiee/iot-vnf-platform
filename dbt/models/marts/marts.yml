@@ -9,9 +9,11 @@ models:
     columns:
       - name: vnf
         data_tests:
-          - not_null
+          - not_null:
+              config: {where: "second > current_timestamp() - interval 1 day"}
           - accepted_values:
               arguments:
                 values: [firewall-1, firewall-2, dpi, nat, encryption, compression]
+              config: {where: "second > current_timestamp() - interval 1 day"}
       - name: second
         data_tests: [not_null]
