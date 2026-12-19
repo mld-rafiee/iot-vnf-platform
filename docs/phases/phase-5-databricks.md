@@ -15,7 +15,7 @@ be.
 | 1 | Databricks schema, volume and token | done |
 | 2 | Push every 6 hours (CronJob `databricks-push`) | done |
 | 3 | dbt models and tests (`dbt/`) | done |
-| 4 | Databricks Job: load and dbt after each push | |
+| 4 | Databricks Job: load and dbt after each push | in progress |
 
 ## Why push, and why every 6 hours
 
@@ -106,7 +106,9 @@ values are combined over its two chains: means weighted by messages, maxima
 as the larger. Percentiles cannot be combined that way; the VNF's p95 is
 `processing_delay_p95_s` from Prometheus.
 
-Tests (`dbt build` runs them after the models):
+Tests (`dbt build` runs them after the models). They check only the last
+day: older data was tested when it was new, and scanning the whole table on
+every run would use the limited free compute.
 
 | Test | Rule |
 |------|------|
@@ -114,3 +116,25 @@ Tests (`dbt build` runs them after the models):
 | `fct_vnf_second_unique` | one row per VNF and second |
 | `fct_vnf_second_complete_hours` | 3,600 seconds per VNF and hour |
 | `fct_vnf_second_non_negative` | no negative resource, traffic or delay values |
+
+## Step 4: Databricks Job
+
+Job `iot-vnf-dbt`, one dbt task (created in the Databricks UI):
+
+| Setting | Value | Why |
+|---------|-------|-----|
+| Source | Git provider: `https://github.com/mld-rafiee/iot-vnf-platform`, branch `develop` | the job reads `dbt/` from git on every run |
+| Project directory | `dbt` | |
+| Commands | `dbt run-operation load_raw`, `dbt build` | load new files, then models and tests; no `dbt deps` (no packages) |
+| SQL warehouse | the workspace's one warehouse (2X-Small, Free Edition) | runs the SQL |
+| Compute | serverless | runs the dbt program |
+| Library | `dbt-databricks==1.13.2` | the version the project was checked with |
+| Schedule | `0 50 0/6 * * ?`, UTC | 20 minutes after each push (minute 30) |
+
+Free Edition limits and how the job fits them:
+
+- One task, so well under the 5 concurrent job tasks.
+- Four runs a day; `COPY INTO` loads each file once, `fct_vnf_second` adds
+  only new seconds, staging models are views (no storage), tests read one day.
+- The SQL warehouse stops itself when idle; its auto-stop is set to the
+  lowest value the UI allows, so it does not run between jobs.
