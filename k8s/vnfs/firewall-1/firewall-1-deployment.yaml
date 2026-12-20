@@ -37,8 +37,8 @@ spec:
 
       containers:
         - name: firewall-1
-          image: ghcr.io/mld-rafiee/iot-vnf-platform/firewall:latest
-          imagePullPolicy: Always
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/firewall:sha-5d70532
+          imagePullPolicy: IfNotPresent
 
           env:
             - name: VNF_NAME

@@ -36,8 +36,8 @@ spec:
 
       containers:
         - name: dpi
-          image: ghcr.io/mld-rafiee/iot-vnf-platform/dpi:latest
-          imagePullPolicy: Always
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/dpi:sha-5d70532
+          imagePullPolicy: IfNotPresent
 
           env:
             - name: VNF_NAME

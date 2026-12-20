@@ -35,8 +35,8 @@ spec:
 
       containers:
         - name: compression
-          image: ghcr.io/mld-rafiee/iot-vnf-platform/compression:latest
-          imagePullPolicy: Always
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/compression:sha-5d70532
+          imagePullPolicy: IfNotPresent
 
           env:
             - name: VNF_NAME
