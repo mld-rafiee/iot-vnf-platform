@@ -210,7 +210,7 @@ Rules:
 
 The values come from one day of use under the old limits (CPU 0.9–3.8 cores, memory 512Mi–2Gi). In that day there was no OOM; dpi was throttled all the time; firewall-1's limit (1.8) was above its node's CPU (1). They are a starting point: after a test run, the number of throttling and OOM events is checked and the limits adjusted. Target: about 200 OOM events in a run, more than 10 minutes apart (Kubernetes' restart back-off grows to 5 minutes and resets after 10 minutes of normal running).
 
-The Dynamic configuration (limits that change during a run) needs in-place pod resize with memory decrease, which is in Kubernetes 1.35 and later. It is not part of this phase.
+
 
 ## Deviations register
 
