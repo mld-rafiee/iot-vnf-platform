@@ -1,0 +1,80 @@
+# Scrape the VNFs and the IoT server every second.
+# Every VNF runs 4 worker processes, each with its own metrics port
+# (metrics-w0 .. metrics-w3); the IoT server has metrics-w0 and metrics-w1.
+# Only the metrics of docs/measurement-catalog.md are stored (keep rules);
+# Python runtime metrics (process_*, python_*) are dropped.
+# Sum over the workers in queries, for example
+#   sum by (pod) (rate(vnf_messages_processed_total[10s]))
+#
+# SkipDryRunOnMissingResource: the PodMonitor kind exists only after the
+# kube-prometheus-stack Application has installed its CRDs.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: vnfs
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  namespaceSelector:
+    matchNames: [vnf]
+  selector:
+    matchExpressions:
+      - {key: vnf-type, operator: Exists}
+  podMetricsEndpoints:
+    - port: metrics-w0
+      interval: 1s
+      scrapeTimeout: 1s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: '(vnf_active_flows|vnf_bytes_egress_total|vnf_bytes_ingress_total|vnf_comp_bytes_after_total|vnf_comp_bytes_before_total|vnf_comp_duration_seconds|vnf_comp_ratio|vnf_dpi_alerts_total|vnf_dpi_sfc1_routed_total|vnf_dpi_sfc2_routed_total|vnf_enc_bytes_after_total|vnf_enc_bytes_before_total|vnf_enc_cipher_duration_seconds|vnf_fw_active_connections|vnf_fw_nft_rule_packets_total|vnf_fw_rules_blocked_total|vnf_fw_rules_matched_total|vnf_messages_dropped_total|vnf_messages_processed_total|vnf_nat_port_pool_used|vnf_nat_translations_active|vnf_packet_delay_variation_seconds|vnf_packet_log_bytes|vnf_packets_egress_total|vnf_packets_ingress_total|vnf_processing_delay_seconds|vnf_queue_depth|vnf_udp_in_datagrams_total|vnf_udp_rcvbuf_errors_total)(_bucket|_sum|_count)?'
+          action: keep
+    - port: metrics-w1
+      interval: 1s
+      scrapeTimeout: 1s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: '(vnf_active_flows|vnf_bytes_egress_total|vnf_bytes_ingress_total|vnf_comp_bytes_after_total|vnf_comp_bytes_before_total|vnf_comp_duration_seconds|vnf_comp_ratio|vnf_dpi_alerts_total|vnf_dpi_sfc1_routed_total|vnf_dpi_sfc2_routed_total|vnf_enc_bytes_after_total|vnf_enc_bytes_before_total|vnf_enc_cipher_duration_seconds|vnf_fw_active_connections|vnf_fw_nft_rule_packets_total|vnf_fw_rules_blocked_total|vnf_fw_rules_matched_total|vnf_messages_dropped_total|vnf_messages_processed_total|vnf_nat_port_pool_used|vnf_nat_translations_active|vnf_packet_delay_variation_seconds|vnf_packet_log_bytes|vnf_packets_egress_total|vnf_packets_ingress_total|vnf_processing_delay_seconds|vnf_queue_depth|vnf_udp_in_datagrams_total|vnf_udp_rcvbuf_errors_total)(_bucket|_sum|_count)?'
+          action: keep
+    - port: metrics-w2
+      interval: 1s
+      scrapeTimeout: 1s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: '(vnf_active_flows|vnf_bytes_egress_total|vnf_bytes_ingress_total|vnf_comp_bytes_after_total|vnf_comp_bytes_before_total|vnf_comp_duration_seconds|vnf_comp_ratio|vnf_dpi_alerts_total|vnf_dpi_sfc1_routed_total|vnf_dpi_sfc2_routed_total|vnf_enc_bytes_after_total|vnf_enc_bytes_before_total|vnf_enc_cipher_duration_seconds|vnf_fw_active_connections|vnf_fw_nft_rule_packets_total|vnf_fw_rules_blocked_total|vnf_fw_rules_matched_total|vnf_messages_dropped_total|vnf_messages_processed_total|vnf_nat_port_pool_used|vnf_nat_translations_active|vnf_packet_delay_variation_seconds|vnf_packet_log_bytes|vnf_packets_egress_total|vnf_packets_ingress_total|vnf_processing_delay_seconds|vnf_queue_depth|vnf_udp_in_datagrams_total|vnf_udp_rcvbuf_errors_total)(_bucket|_sum|_count)?'
+          action: keep
+    - port: metrics-w3
+      interval: 1s
+      scrapeTimeout: 1s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: '(vnf_active_flows|vnf_bytes_egress_total|vnf_bytes_ingress_total|vnf_comp_bytes_after_total|vnf_comp_bytes_before_total|vnf_comp_duration_seconds|vnf_comp_ratio|vnf_dpi_alerts_total|vnf_dpi_sfc1_routed_total|vnf_dpi_sfc2_routed_total|vnf_enc_bytes_after_total|vnf_enc_bytes_before_total|vnf_enc_cipher_duration_seconds|vnf_fw_active_connections|vnf_fw_nft_rule_packets_total|vnf_fw_rules_blocked_total|vnf_fw_rules_matched_total|vnf_messages_dropped_total|vnf_messages_processed_total|vnf_nat_port_pool_used|vnf_nat_translations_active|vnf_packet_delay_variation_seconds|vnf_packet_log_bytes|vnf_packets_egress_total|vnf_packets_ingress_total|vnf_processing_delay_seconds|vnf_queue_depth|vnf_udp_in_datagrams_total|vnf_udp_rcvbuf_errors_total)(_bucket|_sum|_count)?'
+          action: keep
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: iot-server
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  namespaceSelector:
+    matchNames: [ingest]
+  selector:
+    matchLabels: {app: iot-server}
+  podMetricsEndpoints:
+    - port: metrics-w0
+      interval: 1s
+      scrapeTimeout: 1s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: '(server_chain_delay_seconds|server_e2e_delay_seconds|server_messages_received_total)(_bucket|_sum|_count)?'
+          action: keep
+    - port: metrics-w1
+      interval: 1s
+      scrapeTimeout: 1s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: '(server_chain_delay_seconds|server_e2e_delay_seconds|server_messages_received_total)(_bucket|_sum|_count)?'
+          action: keep

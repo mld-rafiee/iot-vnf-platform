@@ -1,0 +1,48 @@
+# Hourly export of the 1 s VNF measurements from Prometheus into the Delta
+# table gold/vnf_measurements_1s (see pipeline/spark/jobs/prometheus_export.py).
+# Runs at minute 7 so the previous hour is complete in Prometheus; catches up
+# any missed hour of the last 24. Uses the same volume as lakehouse-ingest
+# (a ReadWriteOnce local volume may be mounted by several pods on its node).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: prometheus-export
+  namespace: lakehouse
+spec:
+  schedule: "7 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3000
+      template:
+        metadata:
+          labels: {app: prometheus-export}
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsUser: 185
+            runAsGroup: 185
+          containers:
+            - name: spark
+              image: {{ .Values.image.registry }}/spark-lakehouse:{{ .Values.image.tag }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g",
+                        "/opt/jobs/prometheus_export.py"]
+              env:
+                - {name: PROMETHEUS_URL, value: "http://kube-prometheus-stack-prometheus.monitoring.svc:9090"}
+                - {name: LAKEHOUSE_PATH, value: "/data/lakehouse"}
+                - {name: LOOKBACK_HOURS, value: "24"}
+                # first hour with every column (VNF queue depth and pod network)
+                - {name: START_HOUR, value: "2026-12-17T19"}
+              resources:
+                requests: {cpu: 200m, memory: 1536Mi}
+                limits: {cpu: "1", memory: 2Gi}
+              volumeMounts:
+                - {name: data, mountPath: /data}
+          volumes:
+            - name: data
+              persistentVolumeClaim: {claimName: lakehouse-data}

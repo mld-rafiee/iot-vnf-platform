@@ -1,0 +1,14 @@
+# NREC testbed (used by ArgoCD together with values.yaml). Hostnames instead of
+# role labels, so the cluster stays exactly as it was before the chart.
+placement:
+  edge:  {key: kubernetes.io/hostname, value: edge-node}
+  kafka: {key: kubernetes.io/hostname, value: edge-node}
+  data:  {key: kubernetes.io/hostname, value: tool-node-1}
+
+storage:
+  className: local-storage
+  local:
+    enabled: true
+
+argocd:
+  kubePrometheusStack: true

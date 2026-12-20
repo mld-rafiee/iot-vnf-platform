@@ -1,0 +1,91 @@
+# iot-vnf-platform Helm chart
+
+Installs the whole platform: the six VNFs (two service chains), the IoT server, the IoT
+simulator, the Kafka cluster and topics, the lakehouse jobs (Spark ingest, Prometheus
+export, Databricks push), Kafbat UI, and the monitoring resources (cAdvisor, PodMonitors,
+data-quality rules, Grafana dashboards).
+
+```bash
+helm install iot-vnf-platform infra/helm/iot-vnf-platform -f my-values.yaml
+```
+
+## Requirements
+
+| What | Version used | Why |
+|---|---|---|
+| Kubernetes | 1.31 | |
+| Linux nodes with cgroup v2 | | the VNFs' resource limits and performance metrics |
+| A CNI (Calico used) | | pod networking |
+| [Strimzi](https://strimzi.io) operator, watching namespace `kafka` | Kafka 4.3.2 (KRaft) | the `Kafka`, `KafkaNodePool`, `KafkaTopic` resources |
+| [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts) in namespace `monitoring`, with `infra/helm/monitoring/kube-prometheus-stack-values.yaml` | chart 94.2.2 | Prometheus, Grafana, kube-state-metrics, node-exporter; the `PodMonitor` and `PrometheusRule` resources |
+| A StorageClass (or `storage.local`) | | Kafka and the lakehouse volume (18 GiB each) |
+
+Resources: about 30 vCPU in total for the NREC testbed (see the node table below). The
+VNF limits are in `values.yaml`.
+
+### Namespaces
+
+The chart creates `vnf`, `ingest` and `lakehouse`. Create the others first:
+
+```bash
+kubectl create namespace iot
+kubectl create namespace kafka        # if the Strimzi install did not
+kubectl create namespace monitoring   # if kube-prometheus-stack did not
+```
+
+### Node labels
+
+One node per VNF, plus an edge node and a data node (the same labels as on NREC):
+
+```bash
+kubectl label node <node> node-role.kubernetes.io/vnf=firewall-1          # and firewall-2, dpi, nat, encryption, compression
+kubectl label node <node> node-role.kubernetes.io/worker=edge             # IoT simulator and Kafka broker
+kubectl label node <node> node-role.kubernetes.io/worker=data-engineering # IoT server
+```
+
+The lakehouse jobs have no node rule: with `storage.local.enabled` they follow their local volume.
+The VNFs tolerate the taint `dedicated=vnf:NoSchedule`; tainting the VNF nodes keeps other pods off them (optional, not set on NREC).
+
+NREC testbed nodes:
+
+| Node | vCPU | Role |
+|---|---|---|
+| master | 8 | control plane, Prometheus volume |
+| edge-node | 4 | IoT simulator, Kafka |
+| tool-node-1 | 4 | IoT server, lakehouse |
+| worker-1 | 1 | firewall-1 |
+| worker-2 | 2 | firewall-2 |
+| worker-3 | 2 | dpi |
+| worker-4 | 4 | encryption |
+| worker-5 | 4 | compression |
+| worker-6 | 1 | nat |
+
+### Secrets (never in git)
+
+```bash
+# Encryption key, also needed by the IoT server (namespace ingest)
+kubectl create secret generic enc-key -n ingest --from-literal=AES_KEY_HEX=<same key as encryption.aesKeyHex>
+# Databricks push (optional: without it, only the databricks-push CronJob fails)
+kubectl create secret generic databricks -n lakehouse --from-literal=host=<workspace URL> --from-literal=token=<token>
+```
+
+## Values
+
+| Value | Meaning |
+|---|---|
+| `image.tag` | the commit tag of the images (`sha-<commit>`), built by `.github/workflows/images.yml` |
+| `placement.edge` / `kafka` / `data` | node label (key, value) for the simulator, the Kafka broker, the server |
+| `vnfs.<vnf>.requests` / `limits` | CPU and memory of each VNF |
+| `storage.className` | StorageClass for Kafka and the lakehouse; `""` = cluster default |
+| `storage.local.enabled` | use the hand-made local volumes in `templates/storage/` (NREC only) |
+| `encryption.aesKeyHex` | AES-256 key of the Encryption VNF; the default is a test key |
+| `argocd.kubePrometheusStack` | also create the ArgoCD Application for kube-prometheus-stack |
+
+`values-nrec.yaml` is the NREC testbed: hostnames instead of role labels, local volumes,
+and the ArgoCD Application for kube-prometheus-stack.
+
+## Files in `files/`
+
+`data-quality-rules.yaml` and `dashboards.yaml` contain `{{ }}` of Prometheus and Grafana,
+so they are included as plain files and not rendered by Helm. `dashboards.yaml` is generated
+by `monitoring/grafana/build_dashboards.py`.

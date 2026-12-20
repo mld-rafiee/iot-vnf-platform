@@ -1,0 +1,142 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dpi
+  namespace: vnf
+  labels:
+    app: dpi
+    sfc: shared
+    vnf-type: dpi
+    app.kubernetes.io/part-of: iot-vnf-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: dpi
+  template:
+    metadata:
+      labels:
+        app: dpi
+        sfc: shared
+        vnf-type: dpi
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      # DPI is shared between SFC1 and SFC2 — pinned to worker-3
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: vnf
+          effect: NoSchedule
+      nodeSelector:
+        node-role.kubernetes.io/vnf: dpi
+
+      containers:
+        - name: dpi
+          image: {{ .Values.image.registry }}/dpi:{{ .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+
+          env:
+            - name: VNF_NAME
+              value: "dpi"
+            - name: UDP_INPUT_PORT
+              value: "9001"
+            # SFC1 → Encryption on worker-4
+            - name: SFC1_NEXT_HOP_HOST
+              value: "encryption-svc.vnf.svc.cluster.local"
+            - name: SFC1_NEXT_HOP_PORT
+              value: "9002"
+            # SFC2 → NAT on worker-6
+            - name: SFC2_NEXT_HOP_HOST
+              value: "nat-svc.vnf.svc.cluster.local"
+            - name: SFC2_NEXT_HOP_PORT
+              value: "9004"
+            # Snort 3 runs as an IDS on this interface (see entrypoint.sh)
+            - name: SNORT_IFACE
+              value: "eth0"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+
+          # Snort captures packets on the pod interface: AF_PACKET needs NET_RAW,
+          # and the afpacket DAQ always enables promiscuous mode (NET_ADMIN)
+          securityContext:
+            capabilities:
+              add:
+                - NET_RAW
+                - NET_ADMIN
+
+          ports:
+            - containerPort: 9001
+              protocol: UDP
+              name: udp-input
+            - containerPort: 8000
+              name: metrics-w0
+            - containerPort: 8001
+              name: metrics-w1
+            - containerPort: 8002
+              name: metrics-w2
+            - containerPort: 8003
+              name: metrics-w3
+            - containerPort: 8010
+              name: health
+
+          # Snort compiles its rules at start-up: liveness and readiness only begin
+          # once the startup probe passes (up to 5 minutes)
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8010
+            periodSeconds: 5
+            failureThreshold: 60
+
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8010
+            periodSeconds: 10
+            failureThreshold: 3
+
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8010
+            periodSeconds: 5
+
+          resources:
+            requests:
+              cpu: {{ .Values.vnfs.dpi.requests.cpu | quote }}
+              memory: {{ .Values.vnfs.dpi.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.vnfs.dpi.limits.cpu | quote }}
+              memory: {{ .Values.vnfs.dpi.limits.memory | quote }}
+
+          volumeMounts:
+            - name: snort-logs
+              mountPath: /var/log/snort
+
+      volumes:
+        - name: snort-logs
+          emptyDir:
+            sizeLimit: 1Gi
+---
+# Service — gives DPI a stable DNS name for firewalls to target
+apiVersion: v1
+kind: Service
+metadata:
+  name: dpi-svc
+  namespace: vnf
+  labels:
+    app: dpi
+    app.kubernetes.io/part-of: iot-vnf-platform
+spec:
+  selector:
+    app: dpi
+  ports:
+    - name: udp-input
+      protocol: UDP
+      port: 9001
+      targetPort: 9001
+  type: ClusterIP

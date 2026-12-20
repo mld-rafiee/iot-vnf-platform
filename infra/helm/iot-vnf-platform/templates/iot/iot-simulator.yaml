@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iot-simulator
+  namespace: iot
+  labels:
+    app: iot-simulator
+    component: edge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: iot-simulator
+  template:
+    metadata:
+      labels:
+        app: iot-simulator
+        component: edge
+    spec:
+      nodeSelector:
+        {{ .Values.placement.edge.key }}: {{ .Values.placement.edge.value | quote }}
+      containers:
+        - name: iot-simulator
+          image: {{ .Values.image.registry }}/iot-simulator:{{ .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          resources:
+            requests:
+              cpu: "800m"
+              memory: "1Gi"
+            limits:
+              cpu: "3000m"
+              memory: "1.5Gi"
