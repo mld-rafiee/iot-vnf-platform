@@ -88,10 +88,10 @@ spec:
           resources:
             requests:
               cpu: "500m"
-              memory: "256Mi"
+              memory: "128Mi"
             limits:
-              cpu: "3800m"
-              memory: "1Gi"
+              cpu: "2300m"
+              memory: "420Mi"
 ---
 apiVersion: v1
 kind: Service
