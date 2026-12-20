@@ -189,6 +189,29 @@ register: send batching).
 
 ---
 
+## Resource configuration (Static)
+
+The CPU and memory limits are set so that the dataset contains CPU throttling and OOMKilled restarts. The forecasting model learns from these events, and the crash prediction needs them.
+
+One VNF runs on each worker node, so requests only affect scheduling. They are set low (CPU as before, memory 128Mi) and must stay below the limits.
+
+Rules:
+- **CPU limit:** below the node's CPU minus about 0.3 core for the DaemonSets, so the limit, not the node, is what throttles. It sits between typical and peak use, so throttling happens when traffic rises.
+- **Memory limit:** above average use and below peak use. VNF memory grows with traffic (30 s packet window in `vnfs/shared/vnf_memory.py`), so traffic peaks cause OOM.
+
+| VNF | node (CPU) | CPU limit | memory limit |
+|---|---|---|---|
+| firewall-1 | worker-1 (1) | 600m | 320Mi |
+| firewall-2 | worker-2 (2) | 500m | 192Mi |
+| nat | worker-6 (1) | 600m | 240Mi |
+| dpi | worker-3 (2) | 1600m | 420Mi |
+| encryption | worker-4 (4) | 1800m | 320Mi |
+| compression | worker-5 (4) | 2300m | 420Mi |
+
+The values come from one day of use under the old limits (CPU 0.9–3.8 cores, memory 512Mi–2Gi). In that day there was no OOM; dpi was throttled all the time; firewall-1's limit (1.8) was above its node's CPU (1). They are a starting point: after a test run, the number of throttling and OOM events is checked and the limits adjusted. Target: about 200 OOM events in a run, more than 10 minutes apart (Kubernetes' restart back-off grows to 5 minutes and resets after 10 minutes of normal running).
+
+
+
 ## Deviations register
 
 Where the testbed differs from a real deployment, and what that changes.

@@ -121,10 +121,10 @@ spec:
           resources:
             requests:
               cpu: "500m"
-              memory: "256Mi"
+              memory: "128Mi"
             limits:
-              cpu: "1800m"
-              memory: "1Gi"
+              cpu: "600m"
+              memory: "320Mi"
 ---
 # Service — the address IoT devices send to (one UDP port per sensor type,
 # vnfs/shared/iot_ports.py). ClusterIP DNAT changes only the destination,
