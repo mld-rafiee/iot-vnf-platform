@@ -201,14 +201,18 @@ Rules:
 
 | VNF | node (CPU) | CPU limit | memory limit |
 |---|---|---|---|
-| firewall-1 | worker-1 (1) | 600m | 320Mi |
+| firewall-1 | worker-1 (1) | 700m | 320Mi |
 | firewall-2 | worker-2 (2) | 500m | 192Mi |
-| nat | worker-6 (1) | 600m | 240Mi |
+| nat | worker-6 (1) | 600m | 272Mi |
 | dpi | worker-3 (2) | 1600m | 420Mi |
 | encryption | worker-4 (4) | 1800m | 320Mi |
 | compression | worker-5 (4) | 2300m | 420Mi |
 
 The values come from one day of use under the old limits (CPU 0.9–3.8 cores, memory 512Mi–2Gi). In that day there was no OOM; dpi was throttled all the time; firewall-1's limit (1.8) was above its node's CPU (1). They are a starting point: after a test run, the number of throttling and OOM events is checked and the limits adjusted. Target: about 200 OOM events in a run, more than 10 minutes apart (Kubernetes' restart back-off grows to 5 minutes and resets after 10 minutes of normal running).
+
+First test run (2 h, 2026-12-20), first values firewall-1 600m CPU and nat 240Mi:
+- **nat:** 14 OOMKilled restarts, about one every 8.5 minutes. The memory limit was raised to 272Mi.
+- **firewall-1:** 6 restarts by the liveness probe, not by OOM. `/health` reported `worker 0 silent for 19s`: the CPU limit starved a worker for longer than `HEARTBEAT_MAX_AGE` (15 s). Such a restart would label throttling as a crash, so the CPU limit was raised to 700m. Only OOMKilled restarts count as crashes.
 
 
 
