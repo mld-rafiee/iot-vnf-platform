@@ -33,7 +33,7 @@ spec:
           value: vnf
           effect: NoSchedule
       nodeSelector:
-        node-role.kubernetes.io/vnf: firewall-1
+        {{ .Values.placement.vnfKey }}: firewall-1
 
       containers:
         - name: firewall-1

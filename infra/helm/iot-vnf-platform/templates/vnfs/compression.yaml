@@ -31,7 +31,7 @@ spec:
           value: vnf
           effect: NoSchedule
       nodeSelector:
-        node-role.kubernetes.io/vnf: compression
+        {{ .Values.placement.vnfKey }}: compression
 
       containers:
         - name: compression

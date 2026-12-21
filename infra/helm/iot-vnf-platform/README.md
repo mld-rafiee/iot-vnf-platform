@@ -35,13 +35,18 @@ kubectl create namespace monitoring   # if kube-prometheus-stack did not
 
 ### Node labels
 
-One node per VNF, plus an edge node and a data node (the same labels as on NREC):
+One node per VNF, plus an edge node and a data node, all with the label `iot-vnf-platform/role`:
 
 ```bash
-kubectl label node <node> node-role.kubernetes.io/vnf=firewall-1          # and firewall-2, dpi, nat, encryption, compression
-kubectl label node <node> node-role.kubernetes.io/worker=edge             # IoT simulator and Kafka broker
-kubectl label node <node> node-role.kubernetes.io/worker=data-engineering # IoT server
+kubectl label node <node> iot-vnf-platform/role=firewall-1   # and firewall-2, dpi, nat, encryption, compression
+kubectl label node <node> iot-vnf-platform/role=edge         # IoT simulator and Kafka broker
+kubectl label node <node> iot-vnf-platform/role=data         # IoT server
 ```
+
+On a managed cloud, set the label on the node pool instead (one node pool per role), so that
+new nodes get it too, e.g. `az aks nodepool add ... --labels iot-vnf-platform/role=dpi`.
+Labels under `node-role.kubernetes.io/` cannot be set this way. NREC uses its existing labels and hostnames
+(`values-nrec.yaml`).
 
 The lakehouse jobs have no node rule: with `storage.local.enabled` they follow their local volume.
 The VNFs tolerate the taint `dedicated=vnf:NoSchedule`; tainting the VNF nodes keeps other pods off them (optional, not set on NREC).
@@ -74,6 +79,7 @@ kubectl create secret generic databricks -n lakehouse --from-literal=host=<works
 | Value | Meaning |
 |---|---|
 | `image.tag` | the commit tag of the images (`sha-<commit>`), built by `.github/workflows/images.yml` |
+| `placement.vnfKey` | node label key of the VNF nodes (value = VNF name) |
 | `placement.edge` / `kafka` / `data` | node label (key, value) for the simulator, the Kafka broker, the server |
 | `vnfs.<vnf>.requests` / `limits` | CPU and memory of each VNF |
 | `storage.className` | StorageClass for Kafka and the lakehouse; `""` = cluster default |

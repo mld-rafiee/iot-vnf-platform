@@ -32,7 +32,7 @@ spec:
           value: vnf
           effect: NoSchedule
       nodeSelector:
-        node-role.kubernetes.io/vnf: dpi
+        {{ .Values.placement.vnfKey }}: dpi
 
       containers:
         - name: dpi

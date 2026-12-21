@@ -1,6 +1,7 @@
-# NREC testbed (used by ArgoCD together with values.yaml). Hostnames instead of
-# role labels, so the cluster stays exactly as it was before the chart.
+# NREC testbed (used by ArgoCD together with values.yaml). The labels and hostnames
+# the NREC nodes already have, so the cluster stays exactly as it was before the chart.
 placement:
+  vnfKey: node-role.kubernetes.io/vnf
   edge:  {key: kubernetes.io/hostname, value: edge-node}
   kafka: {key: kubernetes.io/hostname, value: edge-node}
   data:  {key: kubernetes.io/hostname, value: tool-node-1}

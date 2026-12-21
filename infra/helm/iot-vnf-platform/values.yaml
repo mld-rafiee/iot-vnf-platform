@@ -6,13 +6,16 @@ image:
   tag: sha-5d70532            # images built by .github/workflows/images.yml from this commit
   pullPolicy: IfNotPresent
 
-# Where pods run, as one node label each (key: value). Label your nodes to match,
-# e.g. kubectl label node <name> node-role.kubernetes.io/worker=edge (as on NREC, see docs/phases/phase-0-k8s-bootstrap.md)
-# The VNFs use node-role.kubernetes.io/vnf=<vnf name> (firewall-1, firewall-2, dpi, nat, encryption, compression).
+# Where pods run: one node label each (key: value). One label key for every role,
+# so that managed clouds can set it on their node pools (AKS, GKE and EKS do not allow
+# the node-role.kubernetes.io/ prefix there). Label your nodes to match, e.g.
+#   kubectl label node <name> iot-vnf-platform/role=edge
+# The VNFs run on nodes with <vnfKey>=<vnf name>: firewall-1, firewall-2, dpi, nat, encryption, compression.
 placement:
-  edge:  {key: node-role.kubernetes.io/worker, value: edge}               # IoT simulator
-  kafka: {key: node-role.kubernetes.io/worker, value: edge}               # Kafka broker
-  data:  {key: node-role.kubernetes.io/worker, value: data-engineering}   # IoT server (preferred)
+  vnfKey: iot-vnf-platform/role
+  edge:  {key: iot-vnf-platform/role, value: edge}   # IoT simulator
+  kafka: {key: iot-vnf-platform/role, value: edge}   # Kafka broker
+  data:  {key: iot-vnf-platform/role, value: data}   # IoT server (preferred)
 
 # CPU and memory of the VNFs. Limits are set so that throttling and OOM happen
 # (see docs/phases/phase-2-vnfs.md, "Resource configuration (Static)").
