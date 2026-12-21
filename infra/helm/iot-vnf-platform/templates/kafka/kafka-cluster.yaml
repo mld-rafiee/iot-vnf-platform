@@ -21,6 +21,7 @@ spec:
     class: {{ .Values.storage.className }}
     {{- end }}
     deleteClaim: false
+  {{- if .Values.placement.enabled }}
   template:
     pod:
       affinity:
@@ -32,6 +33,7 @@ spec:
                     operator: In
                     values:
                       - {{ .Values.placement.kafka.value | quote }}
+  {{- end }}
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: Kafka

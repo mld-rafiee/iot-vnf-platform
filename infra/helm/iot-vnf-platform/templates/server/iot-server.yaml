@@ -31,6 +31,7 @@ spec:
         prometheus.io/port: "8000"
     spec:
       # Not a VNF: keep it off the dedicated VNF nodes, on the data-engineering node
+      {{- if .Values.placement.enabled }}
       affinity:
         nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -40,6 +41,7 @@ spec:
                   - key: {{ .Values.placement.data.key }}
                     operator: In
                     values: [{{ .Values.placement.data.value | quote }}]
+      {{- end }}
       containers:
         - name: iot-server
           image: {{ .Values.image.registry }}/iot-server:{{ .Values.image.tag }}

@@ -30,8 +30,10 @@ spec:
           operator: Equal
           value: vnf
           effect: NoSchedule
+      {{- if .Values.placement.enabled }}
       nodeSelector:
         {{ .Values.placement.vnfKey }}: compression
+      {{- end }}
 
       containers:
         - name: compression

@@ -31,8 +31,10 @@ spec:
           operator: Equal
           value: vnf
           effect: NoSchedule
+      {{- if .Values.placement.enabled }}
       nodeSelector:
         {{ .Values.placement.vnfKey }}: dpi
+      {{- end }}
 
       containers:
         - name: dpi

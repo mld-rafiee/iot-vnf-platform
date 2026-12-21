@@ -48,6 +48,8 @@ new nodes get it too, e.g. `az aks nodepool add ... --labels iot-vnf-platform/ro
 Labels under `node-role.kubernetes.io/` cannot be set this way. NREC uses its existing labels and hostnames
 (`values-nrec.yaml`).
 
+Without labelled nodes (for example a small 2-node cluster), set `placement.enabled: false`: every pod is then placed by Kubernetes. The VNFs, chains and limits stay the same; only one-VNF-per-node is lost.
+
 The lakehouse jobs have no node rule: with `storage.local.enabled` they follow their local volume.
 The VNFs tolerate the taint `dedicated=vnf:NoSchedule`; tainting the VNF nodes keeps other pods off them (optional, not set on NREC).
 
@@ -79,6 +81,7 @@ kubectl create secret generic databricks -n lakehouse --from-literal=host=<works
 | Value | Meaning |
 |---|---|
 | `image.tag` | the commit tag of the images (`sha-<commit>`), built by `.github/workflows/images.yml` |
+| `placement.enabled` | `true` = the node rules below (one VNF per node); `false` = none, for small clusters where Kubernetes places every pod |
 | `placement.vnfKey` | node label key of the VNF nodes (value = VNF name) |
 | `placement.edge` / `kafka` / `data` | node label (key, value) for the simulator, the Kafka broker, the server |
 | `vnfs.<vnf>.requests` / `limits` | CPU and memory of each VNF |

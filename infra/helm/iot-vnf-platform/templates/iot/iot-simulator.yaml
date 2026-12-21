@@ -17,8 +17,10 @@ spec:
         app: iot-simulator
         component: edge
     spec:
+      {{- if .Values.placement.enabled }}
       nodeSelector:
         {{ .Values.placement.edge.key }}: {{ .Values.placement.edge.value | quote }}
+      {{- end }}
       containers:
         - name: iot-simulator
           image: {{ .Values.image.registry }}/iot-simulator:{{ .Values.image.tag }}

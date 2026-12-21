@@ -12,6 +12,7 @@ image:
 #   kubectl label node <name> iot-vnf-platform/role=edge
 # The VNFs run on nodes with <vnfKey>=<vnf name>: firewall-1, firewall-2, dpi, nat, encryption, compression.
 placement:
+  enabled: true               # false = no node rules: Kubernetes places every pod (small clusters, e.g. a 2-node AKS)
   vnfKey: iot-vnf-platform/role
   edge:  {key: iot-vnf-platform/role, value: edge}   # IoT simulator
   kafka: {key: iot-vnf-platform/role, value: edge}   # Kafka broker
