@@ -59,11 +59,15 @@ jobs:
       - name: Show the cluster state
         if: failure()
         run: |
+          echo "=== CPU and memory per kind node (all share this runner)"; nproc; free -h
+          docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' || true
           kubectl get nodes -L iot-vnf-platform/role || true
           kubectl get pods -A -o wide || true
           kubectl get secrets -A --field-selector type!=helm.sh/release.v1 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
-          for p in $(kubectl get pods -A --no-headers | awk '$4 != "Running" && $4 != "Completed" {print $1"/"$2}'); do
+          # Every pod that is not fully ready (READY x/y with x < y) or not Running
+          for p in $(kubectl get pods -A --no-headers | awk '{split($3, r, "/")} $4 != "Completed" && ($4 != "Running" || r[1] != r[2]) {print $1"/"$2}'); do
             echo "----- $p"; kubectl -n "${p%%/*}" describe pod "${p##*/}" | tail -25
             kubectl -n "${p%%/*}" logs "${p##*/}" --all-containers --tail=40 || true
+            kubectl -n "${p%%/*}" logs "${p##*/}" --all-containers --previous --tail=40 2>/dev/null || true
           done

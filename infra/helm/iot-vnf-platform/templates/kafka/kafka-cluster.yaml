@@ -65,4 +65,3 @@ spec:
       log.retention.check.interval.ms: 15000
   entityOperator:
     topicOperator: {}
-    userOperator: {}
