@@ -9,6 +9,10 @@ data-quality rules, Grafana dashboards).
 helm install iot-vnf-platform infra/helm/iot-vnf-platform -f my-values.yaml
 ```
 
+`ci/kind/install.sh` does all steps below (prerequisites, secrets, chart) on a new kind cluster, or with
+`SKIP_KIND=1` on the current cluster; `ci/kind/check.sh` then checks that the platform works.
+The workflow `.github/workflows/platform-kind-test.yml` runs both on every chart change.
+
 ## Requirements
 
 | What | Version used | Why |
@@ -16,7 +20,7 @@ helm install iot-vnf-platform infra/helm/iot-vnf-platform -f my-values.yaml
 | Kubernetes | 1.31 | |
 | Linux nodes with cgroup v2 | | the VNFs' resource limits and performance metrics |
 | A CNI (Calico used) | | pod networking |
-| [Strimzi](https://strimzi.io) operator, watching namespace `kafka` | Kafka 4.3.2 (KRaft) | the `Kafka`, `KafkaNodePool`, `KafkaTopic` resources |
+| [Strimzi](https://strimzi.io) operator 1.3.1, watching namespace `kafka` | Kafka 4.3.2 (KRaft) | the `Kafka`, `KafkaNodePool`, `KafkaTopic` resources. Strimzi 1.3.1 is tested by Strimzi on Kubernetes 1.32–1.37; NREC runs it on 1.31 |
 | [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts) in namespace `monitoring`, with `infra/helm/monitoring/kube-prometheus-stack-values.yaml` | chart 94.2.2 | Prometheus, Grafana, kube-state-metrics, node-exporter; the `PodMonitor` and `PrometheusRule` resources |
 | A StorageClass (or `storage.local`) | | Kafka and the lakehouse volume (18 GiB each) |
 
