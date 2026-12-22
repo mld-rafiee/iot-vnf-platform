@@ -28,6 +28,15 @@ vnfs:
   encryption:  {requests: {cpu: 500m, memory: 128Mi}, limits: {cpu: 1800m, memory: 320Mi}}
   compression: {requests: {cpu: 500m, memory: 128Mi}, limits: {cpu: 2300m, memory: 420Mi}}
 
+# CPU and memory requests of the other parts (their limits are fixed in the templates).
+# Requests only decide where Kubernetes places a pod; values-small.yaml lowers them.
+requests:
+  simulator:        {cpu: 800m, memory: 1Gi}
+  server:           {cpu: 250m, memory: 256Mi}
+  lakehouseIngest:  {cpu: "1",  memory: 2Gi}
+  prometheusExport: {cpu: 200m, memory: 1536Mi}   # CronJob
+  databricksPush:   {cpu: 200m, memory: 1536Mi}   # CronJob
+
 storage:
   className: ""               # "" = the cluster's default StorageClass
   kafka:     {size: 18Gi}

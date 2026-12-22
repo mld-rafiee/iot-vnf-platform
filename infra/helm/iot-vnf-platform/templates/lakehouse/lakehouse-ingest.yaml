@@ -70,7 +70,9 @@ spec:
             - {name: SPARK_MASTER, value: "local[2]"}
             - {name: LAKEHOUSE_PATH, value: "/data/lakehouse"}
           resources:
-            requests: {cpu: "1", memory: 2Gi}
+            requests:
+              cpu: {{ .Values.requests.lakehouseIngest.cpu | quote }}
+              memory: {{ .Values.requests.lakehouseIngest.memory | quote }}
             limits: {cpu: "2", memory: 3Gi}
           volumeMounts:
             - {name: data, mountPath: /data}

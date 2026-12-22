@@ -54,6 +54,9 @@ Labels under `node-role.kubernetes.io/` cannot be set this way. NREC uses its ex
 
 Without labelled nodes (for example a small 2-node cluster), set `placement.enabled: false`: every pod is then placed by Kubernetes. The VNFs, chains and limits stay the same; only one-VNF-per-node is lost.
 
+On a small cluster, also use `values-small.yaml`: it sets `placement.enabled: false` and lowers the CPU **requests** (the default ones add up to about 6 vCPU), so that every pod can be placed. Limits are not changed, so the VNFs are still throttled and OOM-killed. A small cluster also needs less traffic (`simulator.configMap`, e.g. `SIM_DEVICES=100` with `ci/kind/install.sh`).
+Step-by-step for Azure: [docs/deploy/aks.md](../../../docs/deploy/aks.md).
+
 The lakehouse jobs have no node rule: with `storage.local.enabled` they follow their local volume.
 The VNFs tolerate the taint `dedicated=vnf:NoSchedule`; tainting the VNF nodes keeps other pods off them (optional, not set on NREC).
 
@@ -93,6 +96,7 @@ kubectl create secret generic databricks -n lakehouse --from-literal=host=<works
 | `placement.vnfKey` | node label key of the VNF nodes (value = VNF name) |
 | `placement.edge` / `kafka` / `data` | node label (key, value) for the simulator, the Kafka broker, the server |
 | `vnfs.<vnf>.requests` / `limits` | CPU and memory of each VNF |
+| `requests.<part>` | CPU and memory requests of the simulator, server, lakehouse-ingest and the two CronJobs |
 | `storage.className` | StorageClass for Kafka and the lakehouse; `""` = cluster default |
 | `storage.local.enabled` | use the hand-made local volumes in `templates/storage/` (NREC only) |
 | `simulator.configMap` | a ConfigMap (key `simulation.yaml`) replacing the simulator's config, e.g. fewer devices for a small cluster; `""` = the image's file |

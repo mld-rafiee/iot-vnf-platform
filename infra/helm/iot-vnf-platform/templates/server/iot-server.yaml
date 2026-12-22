@@ -76,8 +76,8 @@ spec:
             periodSeconds: 10
           resources:
             requests:
-              cpu: "250m"
-              memory: "256Mi"
+                cpu: {{ .Values.requests.server.cpu | quote }}
+                memory: {{ .Values.requests.server.memory | quote }}
             limits:
               cpu: "2"
               memory: "1Gi"

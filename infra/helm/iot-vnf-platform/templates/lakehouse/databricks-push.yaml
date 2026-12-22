@@ -42,7 +42,9 @@ spec:
                 - name: DATABRICKS_TOKEN
                   valueFrom: {secretKeyRef: {name: databricks, key: token}}
               resources:
-                requests: {cpu: 200m, memory: 1536Mi}
+                requests:
+                  cpu: {{ .Values.requests.databricksPush.cpu | quote }}
+                  memory: {{ .Values.requests.databricksPush.memory | quote }}
                 limits: {cpu: "1", memory: 2Gi}
               volumeMounts:
                 - {name: data, mountPath: /data, readOnly: true}
