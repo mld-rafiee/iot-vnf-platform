@@ -81,12 +81,12 @@ VNF workers have 1 to 4 vCPU and their CPU is what experiments measure.
 
 | File | Content |
 |------|---------|
-| `k8s/monitoring/kube-prometheus-stack.yaml` | ArgoCD Application: chart + values from this repository |
+| `infra/helm/iot-vnf-platform/templates/argocd/kube-prometheus-stack.yaml` | ArgoCD Application: chart + values from this repository |
 | `infra/helm/monitoring/kube-prometheus-stack-values.yaml` | Settings that differ from the chart defaults |
-| `k8s/monitoring/podmonitors.yaml` | VNFs and IoT server, every 1 s |
-| `k8s/monitoring/cadvisor.yaml` | cAdvisor DaemonSet and its PodMonitor |
-| `monitoring/grafana/build_dashboards.py` | Generates `k8s/monitoring/dashboards.yaml` and `queries.txt` |
-| `k8s/storage/local-volumes.yaml` | Storage class `local-storage` and the local persistent volumes |
+| `infra/helm/iot-vnf-platform/templates/monitoring/podmonitors.yaml` | VNFs and IoT server, every 1 s |
+| `infra/helm/iot-vnf-platform/templates/monitoring/cadvisor.yaml` | cAdvisor DaemonSet and its PodMonitor |
+| `monitoring/grafana/build_dashboards.py` | Generates `infra/helm/iot-vnf-platform/files/dashboards.yaml` and `queries.txt` |
+| `infra/helm/iot-vnf-platform/templates/storage/local-volumes.yaml` | Storage class `local-storage` and the local persistent volumes |
 
 ### Notes on the configuration
 

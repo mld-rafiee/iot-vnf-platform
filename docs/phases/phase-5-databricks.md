@@ -168,7 +168,7 @@ kubectl -n lakehouse create secret generic databricks \
 | File | Content |
 |------|---------|
 | `pipeline/spark/jobs/databricks_push.py` | the upload |
-| `k8s/lakehouse/databricks-push.yaml` | CronJob, `30 */6 * * *` (UTC), reads the secret |
+| `infra/helm/iot-vnf-platform/templates/lakehouse/databricks-push.yaml` | CronJob, `30 */6 * * *` (UTC), reads the secret |
 
 For each of `vnf_measurements_1s`, `chain_delay_1s` and `vnf_hop_1s` the job:
 
@@ -333,6 +333,6 @@ GROUP BY vnf ORDER BY vnf;
 | `pipeline/spark/jobs/databricks_push.py` | upload of the hourly files |
 | `pipeline/spark/tests/test_databricks_push.py` | unit tests (hour selection, file names) |
 | `pipeline/spark/tests/fake_databricks.py` | fake Files API for CI |
-| `k8s/lakehouse/databricks-push.yaml` | CronJob |
+| `infra/helm/iot-vnf-platform/templates/lakehouse/databricks-push.yaml` | CronJob |
 | `dbt/` | dbt project |
 | `.github/workflows/spark-lakehouse-test.yml` | CI, including the upload test |

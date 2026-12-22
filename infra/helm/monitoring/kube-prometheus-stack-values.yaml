@@ -1,5 +1,5 @@
 # Values for the kube-prometheus-stack Helm chart (version pinned in
-# k8s/monitoring/kube-prometheus-stack.yaml). Only settings that differ from
+# infra/helm/iot-vnf-platform/templates/argocd/kube-prometheus-stack.yaml). Only settings that differ from
 # the chart defaults are listed.
 #
 # Placement: everything except the per-node exporters runs on master (8 vCPU,
@@ -137,7 +137,7 @@ alertmanager:
   enabled: false
 
 # What Prometheus stores: only the 101 performance metrics of
-# docs/measurement-catalog.md (keep rules above and in k8s/monitoring/), which
+# docs/measurement-catalog.md (keep rules above and in infra/helm/iot-vnf-platform/templates/monitoring/), which
 # include every metric the dashboards and the export use. Not stored: Grafana,
 # Prometheus, operator and CoreDNS self-monitoring, kubelet probes, and the
 # rest of the kubelet, API server, kube-state-metrics and node-exporter

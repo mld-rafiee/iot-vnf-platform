@@ -21,7 +21,7 @@ VNFs, IoT server, cAdvisor, node-exporter ──scrape every 1 s──► Promet
 
 By the end of this phase you have:
 
-- A `PrometheusRule` with four data-quality alerts (`k8s/monitoring/data-quality-rules.yaml`)
+- A `PrometheusRule` with four data-quality alerts (`infra/helm/iot-vnf-platform/files/data-quality-rules.yaml`)
 - Alerts visible in the Prometheus UI and queryable as the metric `ALERTS`
 - A live test: one VNF stopped, the alert fires, and clears when the VNF is back
 
@@ -154,5 +154,5 @@ other alert; after ArgoCD restored the NAT, no alert was firing.
 
 | File | Purpose |
 |------|---------|
-| `k8s/monitoring/data-quality-rules.yaml` | the four rules |
+| `infra/helm/iot-vnf-platform/files/data-quality-rules.yaml` | the four rules |
 | `docs/phases/phase-6-data-quality.md` | this document |
