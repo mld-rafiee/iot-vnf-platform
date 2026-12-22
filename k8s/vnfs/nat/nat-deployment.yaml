@@ -35,8 +35,8 @@ spec:
 
       containers:
         - name: nat
-          image: ghcr.io/mld-rafiee/iot-vnf-platform/nat:latest
-          imagePullPolicy: Always
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/nat:sha-5d70532
+          imagePullPolicy: IfNotPresent
 
           env:
             - name: VNF_NAME

@@ -21,11 +21,17 @@ spec:
         kubernetes.io/hostname: edge-node
       containers:
         - name: iot-simulator
-          image: ghcr.io/mld-rafiee/iot-vnf-platform/iot-simulator:latest
-          imagePullPolicy: Always
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/iot-simulator:sha-5d70532
+          imagePullPolicy: IfNotPresent
           env:
             - name: PYTHONUNBUFFERED
               value: "1"
+          volumeMounts:
+            # NNE upload trace, from the Secret nne-trace (not in git or in the image)
+            - name: nne-trace
+              mountPath: /app/config/node_950_C.csv
+              subPath: node_950_C.csv
+              readOnly: true
           resources:
             requests:
               cpu: "800m"
@@ -33,3 +39,7 @@ spec:
             limits:
               cpu: "3000m"
               memory: "1.5Gi"
+      volumes:
+        - name: nne-trace
+          secret:
+            secretName: nne-trace

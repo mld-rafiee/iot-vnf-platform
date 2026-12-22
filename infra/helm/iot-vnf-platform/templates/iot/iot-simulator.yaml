@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iot-simulator
+  namespace: iot
+  labels:
+    app: iot-simulator
+    component: edge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: iot-simulator
+  template:
+    metadata:
+      labels:
+        app: iot-simulator
+        component: edge
+    spec:
+      {{- if .Values.placement.enabled }}
+      nodeSelector:
+        {{ .Values.placement.edge.key }}: {{ .Values.placement.edge.value | quote }}
+      {{- end }}
+      containers:
+        - name: iot-simulator
+          image: {{ .Values.image.registry }}/iot-simulator:{{ .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          volumeMounts:
+            # NNE upload trace, from the Secret nne-trace (not in git or in the image)
+            - name: nne-trace
+              mountPath: /app/config/node_950_C.csv
+              subPath: node_950_C.csv
+              readOnly: true
+          resources:
+            requests:
+              cpu: "800m"
+              memory: "1Gi"
+            limits:
+              cpu: "3000m"
+              memory: "1.5Gi"
+      volumes:
+        - name: nne-trace
+          secret:
+            secretName: nne-trace

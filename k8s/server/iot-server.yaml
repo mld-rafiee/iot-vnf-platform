@@ -42,8 +42,8 @@ spec:
                     values: ["tool-node-1"]
       containers:
         - name: iot-server
-          image: ghcr.io/mld-rafiee/iot-vnf-platform/iot-server:latest
-          imagePullPolicy: Always
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/iot-server:sha-5d70532
+          imagePullPolicy: IfNotPresent
           env:
             - name: SERVER_PORT
               value: "9100"

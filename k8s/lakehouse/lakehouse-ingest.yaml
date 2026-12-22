@@ -47,8 +47,8 @@ spec:
         runAsGroup: 185
       containers:
         - name: spark
-          image: ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse:latest
-          imagePullPolicy: Always
+          image: ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse:sha-5d70532
+          imagePullPolicy: IfNotPresent
           command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1536m",
                     "/opt/jobs/lakehouse_ingest.py"]
           env:

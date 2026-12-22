@@ -1,0 +1,125 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nat
+  namespace: vnf
+  labels:
+    app: nat
+    sfc: sfc2
+    vnf-type: nat
+    app.kubernetes.io/part-of: iot-vnf-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nat
+  template:
+    metadata:
+      labels:
+        app: nat
+        sfc: sfc2
+        vnf-type: nat
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: vnf
+          effect: NoSchedule
+      {{- if .Values.placement.enabled }}
+      nodeSelector:
+        {{ .Values.placement.vnfKey }}: nat
+      {{- end }}
+
+      containers:
+        - name: nat
+          image: {{ .Values.image.registry }}/nat:{{ .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+
+          env:
+            - name: VNF_NAME
+              value: "nat"
+            - name: UDP_INPUT_PORT
+              value: "9004"
+            # Translated flows go to the server (kernel NAT on egress)
+            - name: SERVER_HOST
+              value: "iot-server-svc.ingest.svc.cluster.local"
+            - name: SERVER_PORT
+              value: "9100"
+            # NAT (public) address = this pod's IP
+            - name: NAT_ADDRESS
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            # NAT port pool (must stay below the device ports, 20000+)
+            - name: NAT_POOL_START
+              value: "10000"
+            - name: NAT_POOL_END
+              value: "19999"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+
+          securityContext:
+            capabilities:
+              add:
+                - NET_ADMIN   # load the nftables NAT ruleset in the pod's network namespace
+
+          ports:
+            - containerPort: 9004
+              protocol: UDP
+              name: udp-input
+            - containerPort: 8000
+              name: metrics-w0
+            - containerPort: 8001
+              name: metrics-w1
+            - containerPort: 8002
+              name: metrics-w2
+            - containerPort: 8003
+              name: metrics-w3
+            - containerPort: 8010
+              name: health
+
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8010
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8010
+            initialDelaySeconds: 10
+            periodSeconds: 5
+
+          resources:
+            requests:
+              cpu: {{ .Values.vnfs.nat.requests.cpu | quote }}
+              memory: {{ .Values.vnfs.nat.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.vnfs.nat.limits.cpu | quote }}
+              memory: {{ .Values.vnfs.nat.limits.memory | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nat-svc
+  namespace: vnf
+  labels:
+    app: nat
+    app.kubernetes.io/part-of: iot-vnf-platform
+spec:
+  selector:
+    app: nat
+  ports:
+    - name: udp-input
+      protocol: UDP
+      port: 9004
+      targetPort: 9004
+  type: ClusterIP
