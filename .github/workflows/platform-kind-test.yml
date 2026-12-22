@@ -61,6 +61,7 @@ jobs:
         run: |
           kubectl get nodes -L iot-vnf-platform/role || true
           kubectl get pods -A -o wide || true
+          kubectl get secrets -A --field-selector type!=helm.sh/release.v1 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
           for p in $(kubectl get pods -A --no-headers | awk '$4 != "Running" && $4 != "Completed" {print $1"/"$2}'); do
             echo "----- $p"; kubectl -n "${p%%/*}" describe pod "${p##*/}" | tail -25

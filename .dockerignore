@@ -1,0 +1,3 @@
+# Never put the NNE trace (proprietary, see edge/iot-simulator/config/README.md)
+# into an image. The simulator reads it from the Secret "nne-trace" instead.
+edge/iot-simulator/config/*.csv

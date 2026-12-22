@@ -74,6 +74,10 @@ NREC testbed nodes:
 ### Secrets (never in git)
 
 ```bash
+# Upload trace of the IoT simulator (NNE 4G/5G measurements; proprietary, not in git or in
+# any image). Without it the simulator does not start. Others can use a trace in the same
+# format; ci/kind/install.sh makes a synthetic one when NNE_CSV is not set.
+kubectl create secret generic nne-trace -n iot --from-file=node_950_C.csv=<path to the CSV>
 # Encryption key, also needed by the IoT server (namespace ingest)
 kubectl create secret generic enc-key -n ingest --from-literal=AES_KEY_HEX=<same key as encryption.aesKeyHex>
 # Databricks push (optional: without it, only the databricks-push CronJob fails)

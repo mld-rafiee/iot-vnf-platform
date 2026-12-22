@@ -7,6 +7,9 @@
 #   ci/kind/install.sh                     # new kind cluster "iot"
 #   SKIP_KIND=1 ci/kind/install.sh         # an existing cluster (current kubectl context)
 #   EXTRA_VALUES="-f my.yaml" ci/kind/install.sh
+#   NNE_CSV=path/to/node_950_C.csv ci/kind/install.sh   # the real NNE trace
+# Without NNE_CSV, the simulator gets a SYNTHETIC upload trace (see below):
+# the platform works, but its traffic shape is not the one of the NNE dataset.
 set -euo pipefail
 
 CLUSTER=${CLUSTER:-iot}
@@ -49,6 +52,28 @@ helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheu
 step "iot-vnf-platform chart"
 # shellcheck disable=SC2086
 helm upgrade --install iot-vnf-platform "$CHART" ${EXTRA_VALUES:-}
+
+step "secret nne-trace in namespace iot (upload trace of the IoT simulator)"
+if [ -n "${NNE_CSV:-}" ]; then
+  TRACE=$NNE_CSV; echo "real NNE trace: $TRACE"
+else
+  # Synthetic trace in the NNE file format: one upload rate per row (Mbps),
+  # a daily curve around 30 Mbps plus noise, fixed seed, 2 days of 60 s rows.
+  TRACE=$(mktemp --suffix=.csv)
+  python3 - "$TRACE" <<'PY'
+import math, random, sys
+random.seed(950)
+with open(sys.argv[1], "w") as f:
+    f.write("synthetic\n")
+    f.write("ts;speedtest_ul_mbps\n")
+    for i in range(2 * 24 * 60):
+        day = 30 + 15 * math.sin(2 * math.pi * (i % 1440) / 1440 - math.pi / 2)
+        f.write(f"{i};{max(5.0, min(80.0, random.gauss(day, 6))):.2f}\n")
+PY
+  echo "SYNTHETIC trace (set NNE_CSV for the real one): $TRACE"
+fi
+kubectl -n iot create secret generic nne-trace --from-file=node_950_C.csv="$TRACE" \
+  --dry-run=client -o yaml | kubectl apply -f -
 
 step "secret enc-key in namespace ingest (the IoT server waits for it)"
 kubectl -n ingest create secret generic enc-key --from-literal=AES_KEY_HEX="$AES_KEY_HEX" \
