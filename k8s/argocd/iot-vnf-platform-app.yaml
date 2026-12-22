@@ -1,3 +1,6 @@
+# Root ArgoCD Application: deploys the platform from the Helm chart, with the
+# NREC settings. Not synced by ArgoCD itself; apply by hand after a change:
+#   kubectl apply -f k8s/argocd/iot-vnf-platform-app.yaml
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -8,10 +11,11 @@ spec:
   source:
     repoURL: https://github.com/mld-rafiee/iot-vnf-platform
     targetRevision: develop
-    path: k8s
-    directory:
-      recurse: true              # scan all subdirectories
-      exclude: "argocd/**"      # don't try to deploy ArgoCD's own config
+    path: infra/helm/iot-vnf-platform
+    helm:
+      valueFiles:
+        - values.yaml
+        - values-nrec.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: default
