@@ -34,6 +34,13 @@ spec:
               mountPath: /app/config/node_950_C.csv
               subPath: node_950_C.csv
               readOnly: true
+            {{- if .Values.simulator.configMap }}
+            # Own simulation.yaml (traffic rate, devices, ...) instead of the image's
+            - name: sim-config
+              mountPath: /app/config/simulation.yaml
+              subPath: simulation.yaml
+              readOnly: true
+            {{- end }}
           resources:
             requests:
               cpu: "800m"
@@ -45,3 +52,8 @@ spec:
         - name: nne-trace
           secret:
             secretName: nne-trace
+        {{- if .Values.simulator.configMap }}
+        - name: sim-config
+          configMap:
+            name: {{ .Values.simulator.configMap }}
+        {{- end }}

@@ -35,6 +35,12 @@ storage:
   local:
     enabled: false            # true = the hand-made local volumes in templates/storage (NREC only)
 
+simulator:
+  # Name of a ConfigMap (key simulation.yaml) that replaces the simulator's
+  # config/simulation.yaml, e.g. to change the number of devices (traffic rate).
+  # "" = the file in the image (edge/iot-simulator/config/simulation.yaml).
+  configMap: ""
+
 encryption:
   # AES-256 key of the Encryption VNF (64 hex characters). Test value; set your own:
   #   python3 -c "import secrets; print(secrets.token_hex(32))"

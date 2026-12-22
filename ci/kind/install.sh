@@ -10,6 +10,9 @@
 #   NNE_CSV=path/to/node_950_C.csv ci/kind/install.sh   # the real NNE trace
 # Without NNE_CSV, the simulator gets a SYNTHETIC upload trace (see below):
 # the platform works, but its traffic shape is not the one of the NNE dataset.
+#   SIM_DEVICES=100 ci/kind/install.sh    # devices per gateway (NREC: 1000)
+# All kind nodes share one machine: with NREC's 1000 devices (~22,000 readings/s)
+# a 4-vCPU CI runner is overloaded (Kafka's health checks time out), so CI uses fewer.
 set -euo pipefail
 
 CLUSTER=${CLUSTER:-iot}
@@ -49,9 +52,22 @@ helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheu
   -f ci/kind/kube-prometheus-stack-kind.yaml \
   --wait --timeout 10m
 
+step "simulator config: ${SIM_DEVICES:-1000} devices per gateway"
+SIM_CONFIG=$(mktemp --suffix=.yaml)
+python3 -c "import yaml" 2>/dev/null || pip3 install --user --break-system-packages pyyaml
+python3 - "${SIM_DEVICES:-1000}" "$SIM_CONFIG" <<'PY'
+import sys, yaml
+cfg = yaml.safe_load(open("edge/iot-simulator/config/simulation.yaml"))
+cfg["scaling"]["fixed"]["devices_per_gateway"] = int(sys.argv[1])
+yaml.safe_dump(cfg, open(sys.argv[2], "w"), sort_keys=False)
+PY
+ns iot
+kubectl -n iot create configmap sim-config --from-file=simulation.yaml="$SIM_CONFIG" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
 step "iot-vnf-platform chart"
 # shellcheck disable=SC2086
-helm upgrade --install iot-vnf-platform "$CHART" ${EXTRA_VALUES:-}
+helm upgrade --install iot-vnf-platform "$CHART" --set simulator.configMap=sim-config ${EXTRA_VALUES:-}
 
 step "secret nne-trace in namespace iot (upload trace of the IoT simulator)"
 if [ -n "${NNE_CSV:-}" ]; then
