@@ -43,8 +43,8 @@ spec:
             {{- end }}
           resources:
             requests:
-              cpu: "800m"
-              memory: "1Gi"
+                cpu: {{ .Values.requests.simulator.cpu | quote }}
+                memory: {{ .Values.requests.simulator.memory | quote }}
             limits:
               cpu: "3000m"
               memory: "1.5Gi"
