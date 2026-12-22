@@ -95,6 +95,7 @@ kubectl create secret generic databricks -n lakehouse --from-literal=host=<works
 | `vnfs.<vnf>.requests` / `limits` | CPU and memory of each VNF |
 | `storage.className` | StorageClass for Kafka and the lakehouse; `""` = cluster default |
 | `storage.local.enabled` | use the hand-made local volumes in `templates/storage/` (NREC only) |
+| `simulator.configMap` | a ConfigMap (key `simulation.yaml`) replacing the simulator's config, e.g. fewer devices for a small cluster; `""` = the image's file |
 | `encryption.aesKeyHex` | AES-256 key of the Encryption VNF; the default is a test key |
 | `argocd.kubePrometheusStack` | also create the ArgoCD Application for kube-prometheus-stack |
 

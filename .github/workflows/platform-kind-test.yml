@@ -51,7 +51,8 @@ jobs:
           kind version; kubectl version --client; helm version --short
 
       - name: Install the platform
-        run: ci/kind/install.sh
+        # 10 % of NREC's traffic: the whole cluster shares the runner's 4 vCPU
+        run: SIM_DEVICES=100 ci/kind/install.sh
 
       - name: Check the platform
         run: ci/kind/check.sh
