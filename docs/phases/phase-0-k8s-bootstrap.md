@@ -393,6 +393,8 @@ This creates an Application that watches the `develop` branch of this
 repository, scans the `k8s/` directory recursively, and automatically
 syncs any changes to the cluster.
 
+Since Phase 7, ArgoCD deploys the Helm chart `infra/helm/iot-vnf-platform` (with `values.yaml` and `values-nrec.yaml`) instead of the `k8s/` directory; `k8s/` now only holds `argocd/iot-vnf-platform-app.yaml`.
+
 From this point forward, the deployment workflow is:
 ```
 edit YAML -> git push -> merge to develop -> ArgoCD deploys automatically
