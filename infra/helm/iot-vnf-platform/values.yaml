@@ -18,6 +18,12 @@ placement:
   kafka: {key: iot-vnf-platform/role, value: edge}   # Kafka broker
   data:  {key: iot-vnf-platform/role, value: data}   # IoT server (preferred)
 
+# Service chains. A switched-off chain has no own VNFs (SFC1: firewall-1, encryption,
+# compression; SFC2: firewall-2, nat) and no devices in the simulator; DPI serves both.
+chains:
+  sfc1: {enabled: true}     # Firewall-1 -> DPI -> Encryption -> Compression -> server
+  sfc2: {enabled: true}     # Firewall-2 -> DPI -> NAT -> server
+
 # CPU and memory of the VNFs. Limits are set so that throttling and OOM happen
 # (see docs/phases/phase-2-vnfs.md, "Resource configuration (Static)").
 vnfs:

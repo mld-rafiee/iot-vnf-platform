@@ -49,6 +49,11 @@ _SENSOR_DISTRIBUTION = [
     (NetworkSensor, 0.3),
 ]
 
+# Chains that receive traffic, e.g. "sfc1,sfc2" (set by the Helm chart from
+# chains.<chain>.enabled). Devices of a switched-off chain are not created, so
+# the other chain gets the same traffic as when both chains run.
+ENABLED_CHAINS = {c.strip() for c in os.environ.get("SIM_CHAINS", "sfc1,sfc2").split(",") if c.strip()}
+
 # Number of parallel producer processes per gateway
 # Each gets its own CPU core — bypasses GIL
 _NUM_PRODUCERS = 4
@@ -69,6 +74,9 @@ def _create_devices(n: int, gateway_id: str, rates: list) -> list:
                 chosen_class = cls
                 break
         sensor = chosen_class(gateway_id)
+        chain = "sfc1" if sensor.kafka_topic_key == "sfc1_ingress" else "sfc2"
+        if chain not in ENABLED_CHAINS:
+            continue      # its chain is switched off; the port index stays unused
         sensor.rate = random.choice(rates)
         sensor.source_port = P.device_source_port(gateway_id, idx)
         devices.append(sensor)
@@ -149,7 +157,7 @@ def _producer_worker(
 
     bootstrap = config["kafka"]["bootstrap_servers"]
     topics = config["kafka"]["topics"]
-    entry = config["vnf_entry"]                       # chain -> first-VNF host
+    entry = {c: h for c, h in config["vnf_entry"].items() if c in ENABLED_CHAINS}   # chain -> first-VNF host
     hostile_frac = float(config.get("hostile_traffic_fraction", 0.0))
 
     # One socket per device port needs ~1000+ file descriptors per process;
@@ -188,7 +196,8 @@ def _producer_worker(
 
     def hostile_packet(sport, msg):
         """One packet the firewall must drop: (source port, chain, kind)."""
-        kind = random.choice(("blocked_source", "unknown_source", "wrong_chain"))
+        kinds = ("blocked_source", "unknown_source", "wrong_chain") if len(entry) > 1 else ("blocked_source", "unknown_source")
+        kind = random.choice(kinds)
         if kind == "blocked_source":
             return random.choice(blocked_ports), msg["sfc_target"], kind
         if kind == "unknown_source":

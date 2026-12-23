@@ -95,6 +95,7 @@ kubectl create secret generic databricks -n lakehouse --from-literal=host=<works
 | `placement.enabled` | `true` = the node rules below (one VNF per node); `false` = none, for small clusters where Kubernetes places every pod |
 | `placement.vnfKey` | node label key of the VNF nodes (value = VNF name) |
 | `placement.edge` / `kafka` / `data` | node label (key, value) for the simulator, the Kafka broker, the server |
+| `chains.sfc1.enabled` / `chains.sfc2.enabled` | switch a service chain off: its own VNFs and its devices in the simulator are left out (DPI stays) |
 | `vnfs.<vnf>.requests` / `limits` | CPU and memory of each VNF |
 | `requests.<part>` | CPU and memory requests of the simulator, server, lakehouse-ingest and the two CronJobs |
 | `storage.className` | StorageClass for Kafka and the lakehouse; `""` = cluster default |

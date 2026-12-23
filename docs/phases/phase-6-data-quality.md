@@ -64,7 +64,7 @@ fires, so a single late scrape does not raise one.
 | Alert | Condition | for | Means |
 |-------|-----------|-----|-------|
 | `ScrapeTargetDown` | `up == 0` | 5 s | a target (a VNF worker process, the IoT server, cAdvisor, ...) cannot be scraped |
-| `VNFMissing` | fewer than 6 VNFs have `vnf_messages_processed_total` | 5 s | a whole VNF reports nothing |
+| `VNFMissing` | fewer VNFs have `vnf_messages_processed_total` than there are VNF Deployments (6 with both chains) | 5 s | a whole VNF reports nothing |
 | `VNFNoTraffic` | a VNF's message rate over 10 s is 0 | 10 s | the VNF reports, but processes no messages |
 | `ScrapeSlow` | a 1 s scrape takes more than 0.8 s | 10 s | the next scrapes are late or lost |
 

@@ -1,3 +1,4 @@
+{{- if .Values.chains.sfc2.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -123,3 +124,4 @@ spec:
       port: 9004
       targetPort: 9004
   type: ClusterIP
+{{- end }}

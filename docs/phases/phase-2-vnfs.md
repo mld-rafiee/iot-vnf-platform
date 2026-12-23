@@ -54,6 +54,26 @@ devices ──UDP──► VNF chain (N6-LAN) ──► server ──► Kafka �
 DPI is **shared**: one instance serves both chains and routes each message by
 its `sfc_target`.
 
+### Switching a chain off
+
+Each chain can be switched off in the Helm chart values:
+
+```yaml
+chains:
+  sfc1: {enabled: true}
+  sfc2: {enabled: false}    # only SFC1 runs
+```
+
+A switched-off chain has none of its own VNFs (SFC1: Firewall-1, Encryption,
+Compression; SFC2: Firewall-2, NAT); DPI stays, since both chains use it. The
+simulator gets the enabled chains in `SIM_CHAINS` and does not create the
+devices of a switched-off chain. Their port indexes stay unused, so every other
+device keeps its source port, and the remaining chain gets the same traffic as
+when both chains run. Since device types belong to chains, the traffic mix
+changes too: SFC1 alone has only environmental and industrial sensors, SFC2
+alone only network sensors. `ci/kind/check.sh` and the `VNFMissing` rule count
+the VNFs that are deployed instead of assuming 6.
+
 ### How a device identifies itself
 
 A real firewall identifies a device by its source IP. Here all simulated
