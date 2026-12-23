@@ -69,6 +69,17 @@ step "iot-vnf-platform chart"
 # shellcheck disable=SC2086
 helm upgrade --install iot-vnf-platform "$CHART" --set simulator.configMap=sim-config ${EXTRA_VALUES:-}
 
+step "secret enc-key in namespace ingest (the IoT server waits for it)"
+kubectl -n ingest create secret generic enc-key --from-literal=AES_KEY_HEX="$AES_KEY_HEX" \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+step "wait for Kafka before traffic starts"
+# The simulator starts only once its Secret nne-trace exists. Creating it after
+# Kafka is ready keeps the traffic from slowing down Kafka's start: on a 4-vCPU
+# runner, startup and traffic together used the whole CPU and Strimzi's topic
+# operator failed its startup probe (2026-12-23).
+kubectl -n kafka wait kafka/iot-kafka --for=condition=Ready --timeout=20m
+
 step "secret nne-trace in namespace iot (upload trace of the IoT simulator)"
 if [ -n "${NNE_CSV:-}" ]; then
   TRACE=$NNE_CSV; echo "real NNE trace: $TRACE"
@@ -89,10 +100,6 @@ PY
   echo "SYNTHETIC trace (set NNE_CSV for the real one): $TRACE"
 fi
 kubectl -n iot create secret generic nne-trace --from-file=node_950_C.csv="$TRACE" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-step "secret enc-key in namespace ingest (the IoT server waits for it)"
-kubectl -n ingest create secret generic enc-key --from-literal=AES_KEY_HEX="$AES_KEY_HEX" \
   --dry-run=client -o yaml | kubectl apply -f -
 
 echo; echo "Installed. Check with: ci/kind/check.sh"
