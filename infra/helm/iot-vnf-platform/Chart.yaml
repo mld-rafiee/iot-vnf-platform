@@ -3,4 +3,4 @@ name: iot-vnf-platform
 description: IoT + VNF service-chain testbed on Kubernetes (VNFs, server, simulator, Kafka, lakehouse jobs, monitoring resources)
 type: application
 version: 0.1.0
-appVersion: sha-5d70532
+appVersion: sha-980bef4

@@ -3,7 +3,7 @@
 
 image:
   registry: ghcr.io/mld-rafiee/iot-vnf-platform
-  tag: sha-5d70532            # images built by .github/workflows/images.yml from this commit
+  tag: sha-980bef4            # images built by .github/workflows/images.yml from this commit
   pullPolicy: IfNotPresent
 
 # Where pods run: one node label each (key: value). One label key for every role,
