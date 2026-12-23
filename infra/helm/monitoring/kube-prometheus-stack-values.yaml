@@ -58,7 +58,7 @@ kube-state-metrics:
     monitor:
       metricRelabelings:
         - sourceLabels: [__name__]
-          regex: '(kube_deployment_spec_replicas|kube_deployment_status_replicas_available|kube_node_status_allocatable|kube_node_status_capacity|kube_pod_container_resource_limits|kube_pod_container_resource_requests|kube_pod_container_status_last_terminated_reason|kube_pod_container_status_restarts_total|kube_pod_info|kube_pod_status_phase|kube_pod_status_ready)(_bucket|_sum|_count)?'
+          regex: '(kube_deployment_spec_replicas|kube_deployment_status_replicas_available|kube_node_status_allocatable|kube_node_status_capacity|kube_pod_container_resource_limits|kube_pod_container_resource_requests|kube_pod_container_status_last_terminated_reason|kube_pod_container_status_last_terminated_timestamp|kube_pod_container_status_restarts_total|kube_pod_info|kube_pod_status_phase|kube_pod_status_ready)(_bucket|_sum|_count)?'
           action: keep
 
 
@@ -136,7 +136,7 @@ kubeProxy:
 alertmanager:
   enabled: false
 
-# What Prometheus stores: only the 101 performance metrics of
+# What Prometheus stores: only the 102 performance metrics of
 # docs/measurement-catalog.md (keep rules above and in infra/helm/iot-vnf-platform/templates/monitoring/), which
 # include every metric the dashboards and the export use. Not stored: Grafana,
 # Prometheus, operator and CoreDNS self-monitoring, kubelet probes, and the

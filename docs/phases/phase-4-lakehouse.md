@@ -221,7 +221,8 @@ One row per second and VNF:
 | `net_rx_bytes_per_s`, `net_tx_bytes_per_s`, `net_rx_packets_per_s`, `net_tx_packets_per_s`, `net_rx_dropped_per_s`, `net_tx_dropped_per_s` | cAdvisor, pod network, `irate` |
 | `cpu_request_cores`, `cpu_limit_cores`, `memory_request_bytes` | kube-state-metrics |
 | `replicas_desired`, `replicas_available` | kube-state-metrics, deployment |
-| `restarts_total`, `oom_events_total` | kube-state-metrics, kubelet; cumulative per running pod |
+| `restarts_total` | kube-state-metrics; cumulative per running pod |
+| `last_oom_kill_ts` | kube-state-metrics: time of the container's last stop if it was an OOM kill; dbt sets `oom_killed` = 1 in that second of `fct_vnf_second`. Until 2026-12-23 the column was `oom_events_total` (kubelet), which stayed 0 because the restarted container's counter starts at 0 |
 | `second`, `hour`, `event_date`, `vnf` | Keys and partition |
 
 Values Prometheus does not have for a second stay null. The table starts at
