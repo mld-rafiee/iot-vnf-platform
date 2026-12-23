@@ -104,7 +104,7 @@ VNF workers have 1 to 4 vCPU and their CPU is what experiments measure.
   `namespace`, `pod`, `container`, `node`. Query them with
   `job="cadvisor-1s"`. From the kubelet's own cAdvisor (10 s) only
   `container_oom_events_total` is kept.
-- **What is stored.** Only the 101 performance metrics of
+- **What is stored.** Only the 102 performance metrics of
   [`docs/measurement-catalog.md`](../measurement-catalog.md), which include
   every metric the dashboards and the export use. Each scrape job has a keep
   rule on the metric name (chart values, `podmonitors.yaml`, `cadvisor.yaml`).
