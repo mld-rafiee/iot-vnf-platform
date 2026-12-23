@@ -23,14 +23,15 @@ spec:
             summary: "{{ $labels.job }} {{ $labels.instance }} cannot be scraped"
 
         # A whole VNF reports nothing (all its worker processes are gone).
+        # Compared with the number of VNF Deployments (6, or fewer with a chain off).
         - alert: VNFMissing
           expr: |
             (count(count by (vnf) (label_replace(vnf_messages_processed_total, "vnf", "$1", "vnf", "(.+)-w[0-9]+")))
-              or vector(0)) < 6
+              or vector(0)) < count(kube_deployment_spec_replicas{namespace="vnf"})
           for: 5s
           labels: {severity: warning}
           annotations:
-            summary: "Only {{ $value }} of 6 VNFs report performance metrics"
+            summary: "Only {{ $value }} VNFs report performance metrics (fewer than VNF Deployments)"
 
         # A VNF reports, but processes no messages: its data is frozen.
         - alert: VNFNoTraffic

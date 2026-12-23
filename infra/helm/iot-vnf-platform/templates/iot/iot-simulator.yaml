@@ -28,6 +28,8 @@ spec:
           env:
             - name: PYTHONUNBUFFERED
               value: "1"
+            - name: SIM_CHAINS       # chains that receive traffic (values: chains)
+              value: "{{ if .Values.chains.sfc1.enabled }}sfc1,{{ end }}{{ if .Values.chains.sfc2.enabled }}sfc2{{ end }}"
           volumeMounts:
             # NNE upload trace, from the Secret nne-trace (not in git or in the image)
             - name: nne-trace
