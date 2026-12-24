@@ -99,17 +99,23 @@ MEASUREMENTS = {
     "replicas_desired": from_deployment('kube_deployment_spec_replicas{namespace="vnf"}'),
     "replicas_available": from_deployment('kube_deployment_status_replicas_available{namespace="vnf"}'),
     # Cumulative per running pod (a new pod starts from 0); the change between
-    # two rows is the number of new restarts.
-    "restarts_total": from_pod('kube_pod_container_status_restarts_total{namespace="vnf"}'),
+    # two rows is the number of new restarts. max, not sum: while
+    # kube-state-metrics is restarted, its old and new instance report the same
+    # counter, and a sum would double it for a few minutes.
+    "restarts_total": from_pod('kube_pod_container_status_restarts_total{namespace="vnf"}', "max"),
     # Time (epoch s) of the container's last stop, only if that stop was an OOM
     # kill. dbt turns it into oom_killed = 1 at that second. Replaces
     # oom_events_total (kubelet's container_oom_events_total): that counter
     # belongs to the killed container and the restarted one starts at 0, so it
     # stayed 0 while VNFs were OOM-killed (2026-12-23).
+    # Both sides are reduced to one series per container first: while
+    # kube-state-metrics is restarted or moved, its old and new instance report
+    # the same container for a few minutes, and a join with two matches fails the
+    # whole query with HTTP 422 (2026-12-24, during the Kubernetes upgrade).
     "last_oom_kill_ts": from_pod(
-        'kube_pod_container_status_last_terminated_timestamp{namespace="vnf"}'
+        'max by (namespace, pod, container) (kube_pod_container_status_last_terminated_timestamp{namespace="vnf"})'
         ' * on (namespace, pod, container) group_left'
-        ' kube_pod_container_status_last_terminated_reason{namespace="vnf",reason="OOMKilled"}', "max"),
+        ' max by (namespace, pod, container) (kube_pod_container_status_last_terminated_reason{namespace="vnf",reason="OOMKilled"})', "max"),
 }
 COLUMNS = list(MEASUREMENTS)
 
