@@ -98,7 +98,13 @@ prometheus-node-exporter:
 # and the pod start time are kept.
 kubelet:
   serviceMonitor:
-    probes: false
+    # /metrics/probes: only prober_probe_total, to see liveness and readiness
+    # failures per VNF (added 2026-12-25)
+    probes: true
+    probesMetricRelabelings:
+      - sourceLabels: [__name__]
+        regex: 'prober_probe_total'
+        action: keep
     cAdvisorMetricRelabelings:
       - sourceLabels: [__name__]
         regex: '(container_oom_events_total)(_bucket|_sum|_count)?'
