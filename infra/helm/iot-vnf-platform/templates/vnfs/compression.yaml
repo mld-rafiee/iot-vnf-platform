@@ -80,6 +80,9 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
             failureThreshold: 3
+            # 5 s, not the default 1 s: under CPU throttling /health can take
+            # over 1 s, and the probe then restarted the VNF (firewall-1, 2026-12-24)
+            timeoutSeconds: 5
 
           readinessProbe:
             httpGet:
