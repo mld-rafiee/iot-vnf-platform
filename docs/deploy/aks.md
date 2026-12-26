@@ -6,7 +6,7 @@ as on NREC. Tested with an Azure for Students subscription (6 vCPU per region).
 | | NREC | This AKS setup |
 |---|---|---|
 | Nodes | 9 (one per VNF, see the chart README) | 2 × Standard_E2as_v4 (2 vCPU, 16 GiB, not burstable) |
-| Kubernetes | 1.31 | 1.36 |
+| Kubernetes | 1.37 | 1.36 |
 | Placement | one VNF per node (`values-nrec.yaml`) | Kubernetes places every pod (`values-small.yaml`) |
 | Traffic | 1000 devices per gateway | 100 devices per gateway |
 | VNF limits | as in `values.yaml` | the same |

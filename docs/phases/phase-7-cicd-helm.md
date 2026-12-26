@@ -97,7 +97,7 @@ the chart with `values.yaml` and `values-nrec.yaml`, branch `develop`. The switc
 
 Runs on pull requests and pushes that change the chart or `ci/kind/`:
 
-1. kind cluster: 1 control plane + 8 labelled workers, Kubernetes 1.31.14 (as NREC)
+1. kind cluster: 1 control plane + 8 labelled workers, Kubernetes 1.37.0 (NREC: 1.37.4; kind's newest 1.37 image)
 2. `ci/kind/install.sh`: Strimzi 1.3.1, kube-prometheus-stack 94.2.2, secrets, the chart.
    Without the NNE file it creates a synthetic upload trace.
 3. `ci/kind/check.sh`: every pod ready, both Kafka egress topics growing, Prometheus
