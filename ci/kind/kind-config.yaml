@@ -2,12 +2,13 @@
 # node (IoT simulator, Kafka) and a data node (IoT server, lakehouse).
 # kind runs every node as a Docker container on one machine. The labels are set
 # by each node's kubelet when it starts, as a cloud node pool would.
-# Kubernetes 1.31.14 = NREC's version; image from the kind v0.31.0 release notes.
+# Kubernetes 1.37 as on NREC (1.37.4); image and digest from the kind v0.33.0
+# release notes (the newest 1.37 node image kind publishes).
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
-    image: &node kindest/node:v1.31.14@sha256:6f86cf509dbb42767b6e79debc3f2c32e4ee01386f0489b3b2be24b0a55aac2b
+    image: &node kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
   - {role: worker, image: *node, labels: {iot-vnf-platform/role: firewall-1}}
   - {role: worker, image: *node, labels: {iot-vnf-platform/role: firewall-2}}
   - {role: worker, image: *node, labels: {iot-vnf-platform/role: dpi}}

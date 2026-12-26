@@ -17,10 +17,10 @@ The workflow `.github/workflows/platform-kind-test.yml` runs both on every chart
 
 | What | Version used | Why |
 |---|---|---|
-| Kubernetes | 1.31 | |
+| Kubernetes | 1.37 | in-place pod resize (GA since 1.35) |
 | Linux nodes with cgroup v2 | | the VNFs' resource limits and performance metrics |
 | A CNI (Calico used) | | pod networking |
-| [Strimzi](https://strimzi.io) operator 1.3.1, watching namespace `kafka` | Kafka 4.3.2 (KRaft) | the `Kafka`, `KafkaNodePool`, `KafkaTopic` resources. Strimzi 1.3.1 is tested by Strimzi on Kubernetes 1.32–1.37; NREC runs it on 1.31 |
+| [Strimzi](https://strimzi.io) operator 1.3.1, watching namespace `kafka` | Kafka 4.3.2 (KRaft) | the `Kafka`, `KafkaNodePool`, `KafkaTopic` resources. Strimzi 1.3.1 is tested by Strimzi on Kubernetes 1.32–1.37 |
 | [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts) in namespace `monitoring`, with `infra/helm/monitoring/kube-prometheus-stack-values.yaml` | chart 94.2.2 | Prometheus, Grafana, kube-state-metrics, node-exporter; the `PodMonitor` and `PrometheusRule` resources |
 | A StorageClass (or `storage.local`) | | Kafka and the lakehouse volume (18 GiB each) |
 

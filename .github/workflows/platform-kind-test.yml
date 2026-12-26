@@ -1,7 +1,7 @@
 name: platform-kind-test
 
 # Installs the whole platform with the Helm chart on a new kind cluster (9 nodes
-# as Docker containers, Kubernetes 1.31 as on NREC) and checks that it works:
+# as Docker containers, Kubernetes 1.37 as on NREC) and checks that it works:
 # pods ready, messages in both Kafka topics, traffic measured in all 6 VNFs.
 # The images are the ones pinned in the chart (image.tag), so this tests the
 # chart, the install steps and the wiring; new VNF code is tested once its
@@ -29,7 +29,7 @@ defaults:
     shell: bash
 
 env:
-  KIND_VERSION: v0.31.0
+  KIND_VERSION: v0.33.0
 
 jobs:
   kind:
