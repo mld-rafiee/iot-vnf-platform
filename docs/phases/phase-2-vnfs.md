@@ -234,6 +234,8 @@ First test run (2 h, 2026-12-20), first values firewall-1 600m CPU and nat 240Mi
 - **nat:** 14 OOMKilled restarts, about one every 8.5 minutes. The memory limit was raised to 272Mi.
 - **firewall-1:** 6 restarts by the liveness probe, not by OOM. `/health` reported `worker 0 silent for 19s`: the CPU limit starved a worker for longer than `HEARTBEAT_MAX_AGE` (15 s). Such a restart would label throttling as a crash, so the CPU limit was raised to 700m. Only OOMKilled restarts count as crashes.
 
+After the Kubernetes 1.37 upgrade (2026-12-25/26), firewall-1 at 700m still failed 98 liveness and 233 readiness checks in 24 h, with 3 restarts. Cause: in the firewalls' receive loop (several input ports, kernel timestamps), each worker drains a socket until it is empty, and the heartbeat was written only before each drain. Under overload the socket never empties, so a busy worker looked silent for over 15 s. The heartbeat is now written for every message, so `/health` reports a hung worker (no progress for 15 s), not a busy one. The CPU limit stays at 700m: worker-1 has 1 CPU. The liveness probes also got `timeoutSeconds: 5` (default 1 s).
+
 
 
 ## Deviations register
