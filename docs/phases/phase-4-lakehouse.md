@@ -154,7 +154,7 @@ does not already ship, so no library is on the classpath twice.
 ## Storage
 
 Phase 4 adds two local persistent volumes on Cinder volumes
-(`k8s/storage/local-volumes.yaml`, storage class `local-storage` from Phase 3):
+(`infra/helm/iot-vnf-platform/templates/storage/local-volumes.yaml`, storage class `local-storage` from Phase 3):
 
 | Node | Mount | Used by | Size |
 |------|-------|---------|------|
@@ -221,7 +221,8 @@ One row per second and VNF:
 | `net_rx_bytes_per_s`, `net_tx_bytes_per_s`, `net_rx_packets_per_s`, `net_tx_packets_per_s`, `net_rx_dropped_per_s`, `net_tx_dropped_per_s` | cAdvisor, pod network, `irate` |
 | `cpu_request_cores`, `cpu_limit_cores`, `memory_request_bytes` | kube-state-metrics |
 | `replicas_desired`, `replicas_available` | kube-state-metrics, deployment |
-| `restarts_total`, `oom_events_total` | kube-state-metrics, kubelet; cumulative per running pod |
+| `restarts_total` | kube-state-metrics; cumulative per running pod |
+| `last_oom_kill_ts` | kube-state-metrics: time of the container's last stop if it was an OOM kill; dbt sets `oom_killed` = 1 in that second of `fct_vnf_second`. Until 2026-12-23 the column was `oom_events_total` (kubelet), which stayed 0 because the restarted container's counter starts at 0 |
 | `second`, `hour`, `event_date`, `vnf` | Keys and partition |
 
 Values Prometheus does not have for a second stay null. The table starts at
@@ -235,7 +236,7 @@ The table is a cleaned per-second record rather than a summary, so strictly it
 belongs to the silver layer; Phase 5 moves it there.
 
 Files: `pipeline/spark/jobs/prometheus_export.py`,
-`k8s/lakehouse/prometheus-export.yaml`.
+`infra/helm/iot-vnf-platform/templates/lakehouse/prometheus-export.yaml`.
 
 ---
 
@@ -306,7 +307,7 @@ a producer or a gateway dies.
 ## Build and deploy
 
 CI builds and pushes the image (`ghcr.io/mld-rafiee/iot-vnf-platform/spark-lakehouse`)
-after the checks pass. ArgoCD deploys `k8s/lakehouse/` and `k8s/storage/`
+after the checks pass. ArgoCD deploys `infra/helm/iot-vnf-platform/templates/lakehouse/` and `infra/helm/iot-vnf-platform/templates/storage/`
 from `develop`.
 
 Prepare the volume on `tool-node-1` once:

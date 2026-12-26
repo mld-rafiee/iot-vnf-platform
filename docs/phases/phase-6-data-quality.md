@@ -21,7 +21,7 @@ VNFs, IoT server, cAdvisor, node-exporter ──scrape every 1 s──► Promet
 
 By the end of this phase you have:
 
-- A `PrometheusRule` with four data-quality alerts (`k8s/monitoring/data-quality-rules.yaml`)
+- A `PrometheusRule` with four data-quality alerts (`infra/helm/iot-vnf-platform/files/data-quality-rules.yaml`)
 - Alerts visible in the Prometheus UI and queryable as the metric `ALERTS`
 - A live test: one VNF stopped, the alert fires, and clears when the VNF is back
 
@@ -64,7 +64,7 @@ fires, so a single late scrape does not raise one.
 | Alert | Condition | for | Means |
 |-------|-----------|-----|-------|
 | `ScrapeTargetDown` | `up == 0` | 5 s | a target (a VNF worker process, the IoT server, cAdvisor, ...) cannot be scraped |
-| `VNFMissing` | fewer than 6 VNFs have `vnf_messages_processed_total` | 5 s | a whole VNF reports nothing |
+| `VNFMissing` | fewer VNFs have `vnf_messages_processed_total` than there are VNF Deployments (6 with both chains) | 5 s | a whole VNF reports nothing |
 | `VNFNoTraffic` | a VNF's message rate over 10 s is 0 | 10 s | the VNF reports, but processes no messages |
 | `ScrapeSlow` | a 1 s scrape takes more than 0.8 s | 10 s | the next scrapes are late or lost |
 
@@ -154,5 +154,5 @@ other alert; after ArgoCD restored the NAT, no alert was firing.
 
 | File | Purpose |
 |------|---------|
-| `k8s/monitoring/data-quality-rules.yaml` | the four rules |
+| `infra/helm/iot-vnf-platform/files/data-quality-rules.yaml` | the four rules |
 | `docs/phases/phase-6-data-quality.md` | this document |

@@ -1,0 +1,74 @@
+name: platform-kind-test
+
+# Installs the whole platform with the Helm chart on a new kind cluster (9 nodes
+# as Docker containers, Kubernetes 1.31 as on NREC) and checks that it works:
+# pods ready, messages in both Kafka topics, traffic measured in all 6 VNFs.
+# The images are the ones pinned in the chart (image.tag), so this tests the
+# chart, the install steps and the wiring; new VNF code is tested once its
+# images are built (images.yml) and the tag is updated.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "infra/helm/**"
+      - "ci/kind/**"
+      - ".github/workflows/platform-kind-test.yml"
+  push:
+    branches: [develop, main]
+    paths:
+      - "infra/helm/**"
+      - "ci/kind/**"
+      - ".github/workflows/platform-kind-test.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KIND_VERSION: v0.31.0
+
+jobs:
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      # The runner has about 14 GB free; the images of 9 nodes need more
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install kind
+        run: |
+          curl -fsSLo kind "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          sudo install kind /usr/local/bin/kind
+          kind version; kubectl version --client; helm version --short
+
+      - name: Install the platform
+        # 10 % of NREC's traffic: the whole cluster shares the runner's 4 vCPU
+        run: SIM_DEVICES=100 ci/kind/install.sh
+
+      - name: Check the platform
+        run: ci/kind/check.sh
+
+      - name: Show the cluster state
+        if: failure()
+        run: |
+          echo "=== CPU and memory per kind node (all share this runner)"; nproc; free -h
+          docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' || true
+          kubectl get nodes -L iot-vnf-platform/role || true
+          kubectl get pods -A -o wide || true
+          kubectl get secrets -A --field-selector type!=helm.sh/release.v1 || true
+          kubectl get events -A --sort-by=.lastTimestamp | tail -60 || true
+          # Every pod that is not fully ready (READY x/y with x < y) or not Running
+          for p in $(kubectl get pods -A --no-headers | awk '{split($3, r, "/")} $4 != "Completed" && ($4 != "Running" || r[1] != r[2]) {print $1"/"$2}'); do
+            echo "----- $p"; kubectl -n "${p%%/*}" describe pod "${p##*/}" | tail -25
+            kubectl -n "${p%%/*}" logs "${p##*/}" --all-containers --tail=40 || true
+            kubectl -n "${p%%/*}" logs "${p##*/}" --all-containers --previous --tail=40 2>/dev/null || true
+          done

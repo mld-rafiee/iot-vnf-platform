@@ -1,0 +1,67 @@
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  namespace: kafka
+  labels:
+    strimzi.io/cluster: iot-kafka
+spec:
+  replicas: 1
+  roles:
+    - controller
+    - broker
+  # Persistent storage on the Cinder volume mounted at /mnt/kafka on edge-node
+  # (infra/helm/iot-vnf-platform/templates/storage/local-volumes.yaml). Strimzi cannot change a node pool's
+  # storage in place: switching from ephemeral needs the pool recreated.
+  storage:
+    type: persistent-claim
+    size: {{ .Values.storage.kafka.size }}
+    {{- if .Values.storage.className }}
+    class: {{ .Values.storage.className }}
+    {{- end }}
+    deleteClaim: false
+  {{- if .Values.placement.enabled }}
+  template:
+    pod:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: {{ .Values.placement.kafka.key }}
+                    operator: In
+                    values:
+                      - {{ .Values.placement.kafka.value | quote }}
+  {{- end }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: iot-kafka
+  namespace: kafka
+  annotations:
+    strimzi.io/node-pools: enabled
+    strimzi.io/kraft: enabled
+spec:
+  kafka:
+    version: 4.3.2
+    metadataVersion: 4.3-IV0
+    listeners:
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+      - name: tls
+        port: 9093
+        type: internal
+        tls: true
+    config:
+      offsets.topic.replication.factor: 1
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      log.retention.check.interval.ms: 15000
+  entityOperator:
+    topicOperator: {}

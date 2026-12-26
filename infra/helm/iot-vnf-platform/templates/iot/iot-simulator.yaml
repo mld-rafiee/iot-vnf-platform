@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iot-simulator
+  namespace: iot
+  labels:
+    app: iot-simulator
+    component: edge
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: iot-simulator
+  template:
+    metadata:
+      labels:
+        app: iot-simulator
+        component: edge
+    spec:
+      {{- if .Values.placement.enabled }}
+      nodeSelector:
+        {{ .Values.placement.edge.key }}: {{ .Values.placement.edge.value | quote }}
+      {{- end }}
+      containers:
+        - name: iot-simulator
+          image: {{ .Values.image.registry }}/iot-simulator:{{ .Values.image.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: SIM_CHAINS       # chains that receive traffic (values: chains)
+              value: "{{ if .Values.chains.sfc1.enabled }}sfc1,{{ end }}{{ if .Values.chains.sfc2.enabled }}sfc2{{ end }}"
+          volumeMounts:
+            # NNE upload trace, from the Secret nne-trace (not in git or in the image)
+            - name: nne-trace
+              mountPath: /app/config/node_950_C.csv
+              subPath: node_950_C.csv
+              readOnly: true
+            {{- if .Values.simulator.configMap }}
+            # Own simulation.yaml (traffic rate, devices, ...) instead of the image's
+            - name: sim-config
+              mountPath: /app/config/simulation.yaml
+              subPath: simulation.yaml
+              readOnly: true
+            {{- end }}
+          resources:
+            requests:
+                cpu: {{ .Values.requests.simulator.cpu | quote }}
+                memory: {{ .Values.requests.simulator.memory | quote }}
+            limits:
+              cpu: "3000m"
+              memory: "1.5Gi"
+      volumes:
+        - name: nne-trace
+          secret:
+            secretName: nne-trace
+        {{- if .Values.simulator.configMap }}
+        - name: sim-config
+          configMap:
+            name: {{ .Values.simulator.configMap }}
+        {{- end }}

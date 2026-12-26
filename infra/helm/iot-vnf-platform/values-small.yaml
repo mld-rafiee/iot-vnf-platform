@@ -1,0 +1,22 @@
+# For a small cluster (e.g. AKS with 6 vCPU in total): use together with values.yaml.
+#   helm upgrade --install iot-vnf-platform infra/helm/iot-vnf-platform -f infra/helm/iot-vnf-platform/values-small.yaml
+# Kubernetes places a pod only on a node with free CPU and memory for its *requests*.
+# The default requests add up to ~6 vCPU, so here only the CPU requests are lowered.
+# All limits stay the same, so the VNFs are throttled and OOM-killed as on NREC.
+# Requests are kept above 0: under CPU contention, CPU time is shared in proportion
+# to the requests, and a pod with ~0 gets almost none (its health checks then fail).
+placement:
+  enabled: false        # no node labels: Kubernetes places every pod
+vnfs:
+  firewall1:   {requests: {cpu: 100m}}
+  firewall2:   {requests: {cpu: 100m}}
+  dpi:         {requests: {cpu: 100m}}
+  nat:         {requests: {cpu: 100m}}
+  encryption:  {requests: {cpu: 100m}}
+  compression: {requests: {cpu: 100m}}
+requests:
+  simulator:        {cpu: 100m}
+  server:           {cpu: 100m}
+  lakehouseIngest:  {cpu: 250m}
+  prometheusExport: {cpu: 100m}
+  databricksPush:   {cpu: 100m}

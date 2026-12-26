@@ -54,6 +54,26 @@ devices ──UDP──► VNF chain (N6-LAN) ──► server ──► Kafka �
 DPI is **shared**: one instance serves both chains and routes each message by
 its `sfc_target`.
 
+### Switching a chain off
+
+Each chain can be switched off in the Helm chart values:
+
+```yaml
+chains:
+  sfc1: {enabled: true}
+  sfc2: {enabled: false}    # only SFC1 runs
+```
+
+A switched-off chain has none of its own VNFs (SFC1: Firewall-1, Encryption,
+Compression; SFC2: Firewall-2, NAT); DPI stays, since both chains use it. The
+simulator gets the enabled chains in `SIM_CHAINS` and does not create the
+devices of a switched-off chain. Their port indexes stay unused, so every other
+device keeps its source port, and the remaining chain gets the same traffic as
+when both chains run. Since device types belong to chains, the traffic mix
+changes too: SFC1 alone has only environmental and industrial sensors, SFC2
+alone only network sensors. `ci/kind/check.sh` and the `VNFMissing` rule count
+the VNFs that are deployed instead of assuming 6.
+
 ### How a device identifies itself
 
 A real firewall identifies a device by its source IP. Here all simulated
@@ -213,6 +233,8 @@ The values come from one day of use under the old limits (CPU 0.9–3.8 cores, m
 First test run (2 h, 2026-12-20), first values firewall-1 600m CPU and nat 240Mi:
 - **nat:** 14 OOMKilled restarts, about one every 8.5 minutes. The memory limit was raised to 272Mi.
 - **firewall-1:** 6 restarts by the liveness probe, not by OOM. `/health` reported `worker 0 silent for 19s`: the CPU limit starved a worker for longer than `HEARTBEAT_MAX_AGE` (15 s). Such a restart would label throttling as a crash, so the CPU limit was raised to 700m. Only OOMKilled restarts count as crashes.
+
+After the Kubernetes 1.37 upgrade (2026-12-25/26), firewall-1 at 700m still failed 98 liveness and 233 readiness checks in 24 h, with 3 restarts. Cause: in the firewalls' receive loop (several input ports, kernel timestamps), each worker drains a socket until it is empty, and the heartbeat was written only before each drain. Under overload the socket never empties, so a busy worker looked silent for over 15 s. The heartbeat is now written for every message, so `/health` reports a hung worker (no progress for 15 s), not a busy one. The CPU limit stays at 700m: worker-1 has 1 CPU. The liveness probes also got `timeoutSeconds: 5` (default 1 s).
 
 
 

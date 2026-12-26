@@ -469,6 +469,12 @@ def _worker_process(
             for fd, _ in ep.poll(1.0):
                 sk = by_fd[fd]
                 while True:
+                    # Heartbeat per message, not only per epoll round: under
+                    # overload the socket never empties, so this loop never
+                    # returns to the outer one. The worker is busy, not hung,
+                    # and must not look silent to /health (2026-12-26).
+                    if heartbeat is not None:
+                        heartbeat[worker_id] = time.time()
                     try:
                         data, anc, _, addr = sk.recvmsg(UDP_BUFFER_SIZE, cmsg_space, socket.MSG_DONTWAIT)
                     except (BlockingIOError, InterruptedError):

@@ -2,7 +2,7 @@
 
 Prometheus on this platform collects about 2,900 metric names. Most describe
 Kubernetes, Prometheus and Grafana themselves. This catalog lists the
-**101 performance metrics** that matter for research on virtualised
+**102 performance metrics** that matter for research on virtualised
 network functions (VNFs) and service function chains (SFCs), with an
 explanation of each.
 
@@ -38,9 +38,9 @@ them to get one value per VNF.
 | Chain level (IoT server, 1 s) | 3 |
 | Container level (cAdvisor, 1 s) | 26 |
 | Node level (node-exporter, 1 s) | 28 |
-| Orchestration (kube-state-metrics, 30 s; kubelet, 10 s) | 13 |
+| Orchestration (kube-state-metrics, 30 s; kubelet, 10 s) | 14 |
 | Control plane (API server, 30 s) | 2 |
-| **Total** | **101** |
+| **Total** | **102** |
 
 ## 1. VNF level, generic (VNF exporter, 1 s) — 13 metrics
 
@@ -153,7 +153,7 @@ them to get one value per VNF.
 | `node_timex_offset_seconds` | Clock offset from the time source; delays measured across nodes depend on it. | extended | Q D |  |
 | `node_timex_sync_status` | 1 if the clock is synchronised. | extended | Q D |  |
 
-## 6. Orchestration (kube-state-metrics, 30 s; kubelet, 10 s) — 13 metrics
+## 6. Orchestration (kube-state-metrics, 30 s; kubelet, 10 s) — 14 metrics
 
 | Metric | Explanation | Tier | Uses | Delta |
 |--------|-------------|------|------|-------|
@@ -163,13 +163,14 @@ them to get one value per VNF.
 | `kube_pod_container_resource_limits` | CPU and memory limits per container (`resource` label). | core | S P | yes |
 | `kube_pod_info` | Which node each pod runs on (placement), with pod IP. | core | P R D F |  |
 | `kube_pod_container_status_restarts_total` | Container restarts. | core | A R | restarts |
-| `kube_pod_container_status_last_terminated_reason` | Why the container last stopped (`reason` label, e.g. OOMKilled, Error). | core | A R | restarts |
+| `kube_pod_container_status_last_terminated_reason` | Why the container last stopped (`reason` label, e.g. OOMKilled, Error). | core | A R | yes (`last_oom_kill_ts`) |
+| `kube_pod_container_status_last_terminated_timestamp` | When the container last stopped (Unix time). With the reason, the exact second of each OOM kill. | core | A | yes (`last_oom_kill_ts`) |
 | `kube_pod_status_phase` | Pod phase (Pending, Running, Succeeded, Failed). | extended | A |  |
 | `kube_pod_status_ready` | Whether the pod passes its readiness check. | extended | A |  |
 | `kube_node_status_allocatable` | CPU and memory of a node that pods can use. | core | P S |  |
 | `kube_node_status_capacity` | Total CPU and memory of a node. | core | P S |  |
 | `kubelet_pod_start_sli_duration_seconds` | Time from pod creation to running, image pull excluded (histogram); the reaction time of scaling. | core | S |  |
-| `container_oom_events_total` | Times the OOM killer stopped a process in the container. | core | A | yes |
+| `container_oom_events_total` | Times the OOM killer stopped a process in the container. Counts per container: when the OOM kill ends the container, the restarted one starts at 0, so the kill is often never seen. OOM kills are taken from the two metrics above. | core | A |  |
 
 ## 7. Control plane (API server, 30 s) — 2 metrics
 

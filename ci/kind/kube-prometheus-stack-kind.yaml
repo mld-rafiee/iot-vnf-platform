@@ -1,0 +1,17 @@
+# Added on top of infra/helm/monitoring/kube-prometheus-stack-values.yaml for
+# kind: NREC runs monitoring on the node "master" with a local volume. kind has
+# neither, so the node rule and the volume are removed (null deletes the value).
+# Prometheus then keeps its data in the pod (lost with the cluster).
+prometheus:
+  prometheusSpec:
+    nodeSelector: null
+    storageSpec: null
+prometheusOperator:
+  nodeSelector: null
+  admissionWebhooks:
+    patch:
+      nodeSelector: null
+kube-state-metrics:
+  nodeSelector: null
+grafana:
+  nodeSelector: null

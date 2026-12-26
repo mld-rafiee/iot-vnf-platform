@@ -1,5 +1,5 @@
 # Values for the kube-prometheus-stack Helm chart (version pinned in
-# k8s/monitoring/kube-prometheus-stack.yaml). Only settings that differ from
+# infra/helm/iot-vnf-platform/templates/argocd/kube-prometheus-stack.yaml). Only settings that differ from
 # the chart defaults are listed.
 #
 # Placement: everything except the per-node exporters runs on master (8 vCPU,
@@ -58,7 +58,7 @@ kube-state-metrics:
     monitor:
       metricRelabelings:
         - sourceLabels: [__name__]
-          regex: '(kube_deployment_spec_replicas|kube_deployment_status_replicas_available|kube_node_status_allocatable|kube_node_status_capacity|kube_pod_container_resource_limits|kube_pod_container_resource_requests|kube_pod_container_status_last_terminated_reason|kube_pod_container_status_restarts_total|kube_pod_info|kube_pod_status_phase|kube_pod_status_ready)(_bucket|_sum|_count)?'
+          regex: '(kube_deployment_spec_replicas|kube_deployment_status_replicas_available|kube_node_status_allocatable|kube_node_status_capacity|kube_pod_container_resource_limits|kube_pod_container_resource_requests|kube_pod_container_status_last_terminated_reason|kube_pod_container_status_last_terminated_timestamp|kube_pod_container_status_restarts_total|kube_pod_info|kube_pod_status_phase|kube_pod_status_ready)(_bucket|_sum|_count)?'
           action: keep
 
 
@@ -98,7 +98,13 @@ prometheus-node-exporter:
 # and the pod start time are kept.
 kubelet:
   serviceMonitor:
-    probes: false
+    # /metrics/probes: only prober_probe_total, to see liveness and readiness
+    # failures per VNF (added 2026-12-25)
+    probes: true
+    probesMetricRelabelings:
+      - sourceLabels: [__name__]
+        regex: 'prober_probe_total'
+        action: keep
     cAdvisorMetricRelabelings:
       - sourceLabels: [__name__]
         regex: '(container_oom_events_total)(_bucket|_sum|_count)?'
@@ -136,8 +142,8 @@ kubeProxy:
 alertmanager:
   enabled: false
 
-# What Prometheus stores: only the 101 performance metrics of
-# docs/measurement-catalog.md (keep rules above and in k8s/monitoring/), which
+# What Prometheus stores: only the 102 performance metrics of
+# docs/measurement-catalog.md (keep rules above and in infra/helm/iot-vnf-platform/templates/monitoring/), which
 # include every metric the dashboards and the export use. Not stored: Grafana,
 # Prometheus, operator and CoreDNS self-monitoring, kubelet probes, and the
 # rest of the kubelet, API server, kube-state-metrics and node-exporter

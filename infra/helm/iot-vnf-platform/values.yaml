@@ -1,0 +1,65 @@
+# Default values for any Kubernetes cluster. values-nrec.yaml holds the NREC testbed's settings.
+# Prerequisites (Strimzi, kube-prometheus-stack, node labels, secrets): see README.md.
+
+image:
+  registry: ghcr.io/mld-rafiee/iot-vnf-platform
+  tag: sha-748b4ad            # images built by .github/workflows/images.yml from this commit
+  pullPolicy: IfNotPresent
+
+# Where pods run: one node label each (key: value). One label key for every role,
+# so that managed clouds can set it on their node pools (AKS, GKE and EKS do not allow
+# the node-role.kubernetes.io/ prefix there). Label your nodes to match, e.g.
+#   kubectl label node <name> iot-vnf-platform/role=edge
+# The VNFs run on nodes with <vnfKey>=<vnf name>: firewall-1, firewall-2, dpi, nat, encryption, compression.
+placement:
+  enabled: true               # false = no node rules: Kubernetes places every pod (small clusters, e.g. a 2-node AKS)
+  vnfKey: iot-vnf-platform/role
+  edge:  {key: iot-vnf-platform/role, value: edge}   # IoT simulator
+  kafka: {key: iot-vnf-platform/role, value: edge}   # Kafka broker
+  data:  {key: iot-vnf-platform/role, value: data}   # IoT server (preferred)
+
+# Service chains. A switched-off chain has no own VNFs (SFC1: firewall-1, encryption,
+# compression; SFC2: firewall-2, nat) and no devices in the simulator; DPI serves both.
+chains:
+  sfc1: {enabled: true}     # Firewall-1 -> DPI -> Encryption -> Compression -> server
+  sfc2: {enabled: true}     # Firewall-2 -> DPI -> NAT -> server
+
+# CPU and memory of the VNFs. Limits are set so that throttling and OOM happen
+# (see docs/phases/phase-2-vnfs.md, "Resource configuration (Static)").
+vnfs:
+  firewall1:   {requests: {cpu: 500m, memory: 128Mi}, limits: {cpu: 700m,  memory: 320Mi}}
+  firewall2:   {requests: {cpu: 500m, memory: 128Mi}, limits: {cpu: 500m,  memory: 192Mi}}
+  dpi:         {requests: {cpu: 600m, memory: 128Mi}, limits: {cpu: 1600m, memory: 420Mi}}
+  nat:         {requests: {cpu: 500m, memory: 128Mi}, limits: {cpu: 600m,  memory: 272Mi}}
+  encryption:  {requests: {cpu: 500m, memory: 128Mi}, limits: {cpu: 1800m, memory: 320Mi}}
+  compression: {requests: {cpu: 500m, memory: 128Mi}, limits: {cpu: 2300m, memory: 420Mi}}
+
+# CPU and memory requests of the other parts (their limits are fixed in the templates).
+# Requests only decide where Kubernetes places a pod; values-small.yaml lowers them.
+requests:
+  simulator:        {cpu: 800m, memory: 1Gi}
+  server:           {cpu: 250m, memory: 256Mi}
+  lakehouseIngest:  {cpu: "1",  memory: 2Gi}
+  prometheusExport: {cpu: 200m, memory: 1536Mi}   # CronJob
+  databricksPush:   {cpu: 200m, memory: 1536Mi}   # CronJob
+
+storage:
+  className: ""               # "" = the cluster's default StorageClass
+  kafka:     {size: 18Gi}
+  lakehouse: {size: 18Gi}
+  local:
+    enabled: false            # true = the hand-made local volumes in templates/storage (NREC only)
+
+simulator:
+  # Name of a ConfigMap (key simulation.yaml) that replaces the simulator's
+  # config/simulation.yaml, e.g. to change the number of devices (traffic rate).
+  # "" = the file in the image (edge/iot-simulator/config/simulation.yaml).
+  configMap: ""
+
+encryption:
+  # AES-256 key of the Encryption VNF (64 hex characters). Test value; set your own:
+  #   python3 -c "import secrets; print(secrets.token_hex(32))"
+  aesKeyHex: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2"
+
+argocd:
+  kubePrometheusStack: false  # true = also create the ArgoCD Application that installs kube-prometheus-stack
